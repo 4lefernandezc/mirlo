@@ -10,6 +10,10 @@ includes WebKitGTK and its multimedia dependencies.
 **Latest release: 0.1.13 (Windows and Linux).** Includes localized, searchable Settings,
 the shortcut editor and sleep timer. See the [changelog](CHANGELOG.md).
 
+**Source: 0.1.14 (unreleased).** Includes playback restore, media event,
+audio processing, Settings and Linux update fixes. Users of 0.1.13 on
+Linux need to update manually to a build containing the GTK prompt.
+
 ## Install
 
 Download from [GitHub Releases](https://github.com/4lefernandezc/mirlo/releases).
@@ -19,7 +23,7 @@ Download from [GitHub Releases](https://github.com/4lefernandezc/mirlo/releases)
 | Windows 10/11 x64 | `Mirlo_<version>_x64-setup.exe` — per-user installer | Built-in updater |
 | Windows x64 | `Mirlo_<version>_x64_en-US.msi` — managed installation | Built-in updater |
 | Windows x64 | `Mirlo_<version>_portable_x64.zip` — extract and run | Manual |
-| Linux x64 | `Mirlo_<version>_amd64.AppImage` | Built-in updater |
+| Linux x64 | `Mirlo_<version>_amd64.AppImage` | Manual in 0.1.13, built-in prompt from 0.1.14 |
 | Debian/Ubuntu x64 | `Mirlo_<version>_amd64.deb` | Manual |
 
 Windows requires WebView2; the installer supplies a bootstrapper if needed.

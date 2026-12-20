@@ -6,15 +6,17 @@ import vm from 'node:vm';
 
 const script = readFileSync(new URL('../../app/ui/offline.js', import.meta.url), 'utf8');
 
-function screen(fetch) {
+function screen(fetch, search = '') {
+  const elements = { h1: {}, p: {}, a: {} };
+  const document = { documentElement: { lang: 'en' }, querySelector: tag => elements[tag] };
   const events = {};
   const navigations = [];
   let interval;
   let timeout;
   const context = {
-    fetch, AbortController,
+    fetch, AbortController, document,
     window: {
-      location: { replace: (url) => navigations.push(url) },
+      location: { search, replace: (url) => navigations.push(url) },
       addEventListener: (name, listener) => { events[name] = listener; },
     },
     setInterval: (fn, ms) => { assert.equal(ms, 15000); interval = fn; },
@@ -22,8 +24,16 @@ function screen(fetch) {
     clearTimeout() {},
   };
   vm.runInNewContext(script, context);
-  return { events, navigations, tick: () => interval(), timeout: () => timeout() };
+  return { document, elements, events, navigations, tick: () => interval(), timeout: () => timeout() };
 }
+
+test('the recovery screen uses the shell language and keeps English as fallback', () => {
+  const es = screen(null, '?lang=es');
+  assert.equal(es.document.documentElement.lang, 'es');
+  assert.equal(es.elements.a.textContent, 'Volver a intentar');
+  assert.match(es.elements.p.textContent, /automáticamente/);
+  assert.equal(screen(null, '?lang=fr').document.documentElement.lang, 'en');
+});
 
 test('DNS failure keeps the local screen; recovery navigates to the player', async () => {
   let connected = false;

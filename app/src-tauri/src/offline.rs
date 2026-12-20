@@ -13,10 +13,15 @@ fn show(window: &WebviewWindow) {
     let url = "http://tauri.localhost/index.html";
     #[cfg(not(target_os = "windows"))]
     let url = "tauri://localhost/index.html";
+    let url = if crate::locale::settings_language() == "es" {
+        format!("{url}?lang=es")
+    } else {
+        url.to_owned()
+    };
     navigate(window, url);
 }
 
-fn navigate(window: &WebviewWindow, url: &'static str) {
+fn navigate(window: &WebviewWindow, url: String) {
     let window = window.clone();
     // Native callbacks can hold the runtime's webview lock; queue from outside it.
     std::thread::spawn(move || {
@@ -58,7 +63,7 @@ pub fn install(window: &WebviewWindow) {
         if let Err(err) = register_windows(&platform.controller(), target.clone()) {
             log_error!("offline: could not install navigation handler: {err}");
         }
-        navigate(&target, crate::PLAYER_URL);
+        navigate(&target, crate::PLAYER_URL.to_owned());
     }) {
         log_error!("offline: with_webview failed: {err}");
     }

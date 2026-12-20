@@ -35,6 +35,7 @@ pub fn on_track_change(data: &serde_json::Value, allow_toast: bool) {
 }
 
 /// XML-escapes a string for toast text/attributes.
+#[cfg(any(target_os = "windows", test))]
 fn xml_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -51,6 +52,7 @@ fn xml_escape(text: &str) -> String {
 }
 
 /// Builds the ToastGeneric XML for a track.
+#[cfg(any(target_os = "windows", test))]
 fn toast_xml(title: &str, artist: &str, artwork: Option<&str>) -> String {
     let mut xml = String::from("<toast><visual><binding template=\"ToastGeneric\">");
     xml.push_str(&format!(

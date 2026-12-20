@@ -31,34 +31,46 @@ __MIRLO_PLUGINS__.register('equalizer', {
   async start(ctx) {
     this.ctx = ctx;
     const config = await ctx.getConfig();
-    this.config = config;
 
     // Upstream listens for the (once) `ytmd:audio-can-play` event; the
     // Mirlo host may wire the audio graph before this plugin starts, so use
     // the race-free accessor instead (resolves as soon as the graph exists).
     const { audioSource, audioContext } = await window.__MIRLO_PLUGINS__.audio();
+    if (this.ctx !== ctx) return;
 
     const filtersToApply = config.filters.concat(
       this.DEFAULT_PRESETS.filter((preset) => config.presets[preset]).map(
         (preset) => this.PRESET_CONFIGS[preset]
       )
     );
-    filtersToApply.forEach((filter) => {
+    if (!filtersToApply.length) return;
+    // Prepare the entire chain before touching the dry path. A malformed
+    // custom filter must leave the original audio connected.
+    const filters = filtersToApply.map((filter) => {
       const biquadFilter = audioContext.createBiquadFilter();
       biquadFilter.type = filter.type;
       biquadFilter.frequency.value = filter.frequency; // filter frequency in Hz
       biquadFilter.Q.value = filter.Q;
       biquadFilter.gain.value = filter.gain; // filter gain in dB
 
-      audioSource.connect(biquadFilter);
-      biquadFilter.connect(audioContext.destination);
-
-      this.appliedFilters.push(biquadFilter);
+      return biquadFilter;
     });
+    filters.forEach((node, i) => node.connect(filters[i + 1] || audioContext.destination));
+    audioSource.connect(filters[0]);
+    // Selectively remove the dry output, preserving the silence analyser.
+    audioSource.disconnect(audioContext.destination);
+    this.appliedFilters = filters;
+    this.graph = { audioSource, audioContext };
   },
 
   stop() {
+    this.ctx = null;
+    if (!this.appliedFilters.length) return;
+    const { audioSource, audioContext } = this.graph;
+    audioSource.disconnect(this.appliedFilters[0]);
+    audioSource.connect(audioContext.destination);
     this.appliedFilters.forEach((filter) => filter.disconnect());
     this.appliedFilters = [];
+    this.graph = null;
   },
 });

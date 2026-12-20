@@ -43,7 +43,7 @@ __MIRLO_PLUGINS__.register('quality-changer', {
   api: null,
 
   buildButton() {
-    const label = 'Player quality';
+    const label = __MIRLO_PLUGINS__.language === 'es' ? 'Calidad de reproducción' : 'Player quality';
 
     // A plain button with our own styles: a bare `yt-icon-button` custom
     // element renders as a 300x300 unstyled block in YT Music.
@@ -51,6 +51,7 @@ __MIRLO_PLUGINS__.register('quality-changer', {
     button.className = 'mirlo-icon-button player-quality-button';
     button.type = 'button';
     button.setAttribute('aria-label', label);
+    button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('title', label);
 
     const svgNs = 'http://www.w3.org/2000/svg';

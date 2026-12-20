@@ -4,6 +4,32 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
+### 0.1.14 — Fixed
+
+- Restoring a session stops on input, media controls or disabling resume.
+  A late router response cannot seek or pause an unrelated song. Timer
+  eligibility and saved playback now use separate snapshots, so restore
+  acknowledgements and ads cannot erase the saved position or pause state.
+- Configuration reads no longer add intervals or reinstall event wrappers.
+  Media events follow the active video once across player replacements.
+- SponsorBlock cancels superseded lookups and rejects late segment lists.
+- Equalizer filters run in series through a single output across video changes.
+  Silence analysis sleeps while paused and releases its timer, listeners and
+  audio connection when stopped. Beginning-only mode stops scanning after
+  the first sound even on tracks with no silent intro.
+- Settings retain pending shortcut restart guidance after unrelated changes
+  and reopening. Volume steps are limited to 1–100%. A second launch with
+  `--settings` opens or focuses Settings in the running instance.
+- Automatic and manual saves preserve invalid configuration files before
+  replacing them. The tray, offline screen and several player controls follow
+  the system language with Spanish and English labels.
+- Keyboard users can navigate the quality and caption menus. Changing captions
+  leaves paused playback alone. Bulk ratings now require confirmation for a
+  specific number of loaded tracks and keep the player's feedback visible.
+- Linux hides unavailable Windows integrations and shows native GTK update
+  dialogs. AppImage installation requires explicit approval and an existing
+  image target. Linux packages and Windows portable copies update manually.
+
 ## [0.1.13] - 2026-11-18
 
 ### Added

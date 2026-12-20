@@ -37,8 +37,10 @@ key without a compatible transition requires users to reinstall manually.
 | `latest.json` | Updater versions, URLs and signatures |
 | `SHA256SUMS.txt` | Download checksums |
 
-The portable ZIP and `.deb` require manual updates even though update checks
-are available. The updater endpoint is:
+Windows portable and Linux `.deb` installations update manually. Linux 0.1.13
+also needs a manual upgrade. Starting with 0.1.14, GTK prompts for explicit
+confirmation when an AppImage can replace its original image file.
+The updater uses the following endpoint.
 
 `https://github.com/4lefernandezc/mirlo/releases/latest/download/latest.json`
 

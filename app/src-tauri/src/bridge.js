@@ -138,6 +138,15 @@
   // take "the first video" (the DOM order can flip during transitions).
   const findVideo = () => q('#movie_player video') || q('video');
 
+  // Capture also sees non-bubbling events after the site swaps media elements.
+  function onVideoEvent(name, listener) {
+    const handle = (event) => {
+      if (event.target === findVideo()) listener(event);
+    };
+    document.addEventListener(name, handle, true);
+    return () => document.removeEventListener(name, handle, true);
+  }
+
   // Shell-driven controls (global hotkeys, SMTC, MPRS) are user intent too;
   // renderer plugins that react to page input listen for this.
   const noteUserIntent = () => {
@@ -157,11 +166,13 @@
     play() {
       const v = findVideo();
       if (v && v.paused) this.playPause();
+      else noteUserIntent();
       return true;
     },
     pause() {
       const v = findVideo();
       if (v && !v.paused) this.playPause();
+      else noteUserIntent();
       return true;
     },
     next() {
@@ -183,6 +194,7 @@
       return false;
     },
     seek(seconds) {
+      noteUserIntent();
       const p = q('#movie_player');
       if (p && typeof p.seekTo === 'function') {
         p.seekTo(seconds, true);
@@ -272,7 +284,9 @@
   // --- Shell API surface (hotkeys use player.* through eval) ------------
   async function refreshConfig() {
     config = await invoke('get_config');
-  if (!config.plugins || typeof config.plugins !== 'object') config.plugins = {};
+    if (!config.plugins || typeof config.plugins !== 'object') config.plugins = {};
+    return config;
+  }
 
   // --- beforeunload neutralizer -----------------------------------------
   // YouTube Music arms a beforeunload handler, so Chromium shows its
@@ -326,8 +340,6 @@
   setInterval(() => {
     window._lact = Date.now();
   }, 900_000);
-    return config;
-  }
 
   // --- Plugin host ------------------------------------------------------
   //
@@ -341,7 +353,16 @@
   const activePlugins = new Set();
   const startedPlugins = new Set();
   const apiNotified = new Set();
-  const hostState = { api: null, dataloaded: false, audio: null };
+  const hostState = { api: null, audio: null };
+  // Extensions keep this handle across navigation. Bind methods to the actual
+  // element so replacing #movie_player doesn't require re-running UI hooks.
+  const playerApi = new Proxy({}, {
+    get(_, property) {
+      const api = hostState.api;
+      const value = api?.[property];
+      return typeof value === 'function' ? value.bind(api) : value;
+    },
+  });
 
   function pluginDefaults(def) {
     return Object.assign({ enabled: false }, (def && def.defaults) || {});
@@ -414,10 +435,12 @@
   // plugin declares `audio: true`, so default-off plugins never reroute
   // audio (and a MediaElementSource is only ever created once per element).
   const audioWaiters = [];
+  const mediaSources = new WeakMap();
+  let connectedSource = null;
 
   function wantsAudio() {
-    for (const [id, def] of pluginRegistry) {
-      if (isPluginEnabled(id) && def.audio === true) return true;
+    for (const id of activePlugins) {
+      if (pluginRegistry.get(id).audio === true) return true;
     }
     return false;
   }
@@ -429,29 +452,33 @@
     for (const resolve of audioWaiters.splice(0)) resolve(hostState.audio);
   }
 
-  function setupAudio() {
-    if (hostState.audio || !wantsAudio()) return;
-    const video = findVideo();
-    if (!video) return;
-    const audioContext = new AudioContext();
-    const audioSource = audioContext.createMediaElementSource(video);
-    audioSource.connect(audioContext.destination);
-    hostState.audio = { audioContext, audioSource };
-
-    // Autoplay policy can start the context suspended; resume on the first
-    // user gesture (the player itself is click-driven anyway).
-    if (audioContext.state === 'suspended') {
-      document.addEventListener('click', () => audioContext.resume(), { once: true });
+  function setupAudio(video = findVideo()) {
+    if (!hostState.audio) {
+      if (!video || !wantsAudio()) return;
+      const audioContext = new AudioContext();
+      // A stable unity-gain input keeps filters and analysis connected even
+      // when YouTube replaces the underlying MediaElementAudioSourceNode.
+      const audioSource = audioContext.createGain();
+      audioSource.connect(audioContext.destination);
+      hostState.audio = { audioContext, audioSource };
+      if (audioContext.state === 'suspended') {
+        document.addEventListener('click', () => audioContext.resume(), { once: true });
+      }
+      onVideoEvent('canplaythrough', dispatchAudioCanPlay);
     }
-
-    dispatchAudioCanPlay();
-    // Like upstream, re-announce per video once enough data is buffered.
-    const loadstartListener = () => {
-      video.addEventListener('canplaythrough', dispatchAudioCanPlay, { once: true });
-    };
-    video.addEventListener('loadstart', loadstartListener, { passive: true });
-    if (video.readyState === 4) dispatchAudioCanPlay();
-    console.log('[mirlo] audio graph wired (state: ' + audioContext.state + ')');
+    const { audioContext, audioSource } = hostState.audio;
+    let source = video && mediaSources.get(video);
+    if (video && !source) {
+      source = audioContext.createMediaElementSource(video);
+      mediaSources.set(video, source);
+    }
+    if (connectedSource === source) return;
+    connectedSource?.disconnect(audioSource);
+    connectedSource = source;
+    if (source) {
+      source.connect(audioSource);
+      dispatchAudioCanPlay();
+    }
   }
 
   function audio() {
@@ -461,51 +488,76 @@
     return new Promise((resolve) => audioWaiters.push(resolve));
   }
 
-  // Simple choice popup used by plugins that need a picker (replaces the
-  // Electron dialogs upstream uses). `items`: { label, value, selected }.
+  // Both player pickers share one keyboard-accessible menu.
+  let closeChoiceMenu;
   function showChoiceMenu(anchor, items, onPick) {
-    const existing = document.querySelector('#mirlo-choice-menu');
-    if (existing) existing.remove();
-
+    closeChoiceMenu?.(false);
+    if (!items.length) return;
     const menu = document.createElement('div');
     menu.id = 'mirlo-choice-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', anchor.getAttribute('aria-label') || anchor.title);
+    anchor.setAttribute('aria-expanded', 'true');
     menu.style.cssText =
       'position:fixed;z-index:10000;background:#212121;color:#fff;border-radius:8px;' +
       'padding:6px;min-width:200px;max-height:50vh;overflow-y:auto;' +
-      'box-shadow:0 4px 18px rgba(0,0,0,.55);font-size:14px;';
+      'box-shadow:0 6px 24px rgba(0,0,0,.5);font:14px system-ui,sans-serif;';
     const rect = anchor.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 220))}px`;
-    menu.style.top = `${Math.max(8, Math.min(rect.top + 8, window.innerHeight - 40))}px`;
+    menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 220)) + 'px';
+    menu.style.top = Math.max(8, Math.min(rect.bottom + 8, window.innerHeight / 2 - 12)) + 'px';
 
-    const close = () => {
+    const close = (restoreFocus = true) => {
+      closeChoiceMenu = null;
+      anchor.setAttribute('aria-expanded', 'false');
       menu.remove();
       document.removeEventListener('click', onDocumentClick, true);
+      document.removeEventListener('keydown', onKey, true);
+      if (restoreFocus) anchor.focus();
     };
     const onDocumentClick = (event) => {
-      if (!menu.contains(event.target)) close();
+      if (!menu.contains(event.target)) close(false);
+    };
+    const onKey = (event) => {
+      const index = rows.indexOf(event.target);
+      if (event.key === 'Tab') return close();
+      if (index < 0) return close(false);
+      if (!['Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') return close();
+      if (event.key === 'Home') return rows[0].focus();
+      if (event.key === 'End') return rows[rows.length - 1].focus();
+      if (event.key === 'Enter' || event.key === ' ') return rows[index].click();
+      const delta = event.key === 'ArrowUp' ? -1 : 1;
+      rows[(index + delta + rows.length) % rows.length].focus();
     };
 
-    for (const item of items) {
-      const row = document.createElement('div');
+    const rows = items.map((item) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.tabIndex = -1;
+      row.setAttribute('role', 'menuitemradio');
+      row.setAttribute('aria-checked', String(!!item.selected));
       row.textContent = item.label;
-      row.style.cssText = `padding:8px 12px;border-radius:6px;cursor:pointer;${
-        item.selected ? 'color:#f5a524;' : ''
-      }`;
-      row.addEventListener('mouseenter', () => {
-        row.style.background = '#333';
-      });
-      row.addEventListener('mouseleave', () => {
-        row.style.background = 'transparent';
-      });
+      row.style.cssText =
+        'display:block;width:100%;text-align:start;background:transparent;border:0;' +
+        'font:inherit;color:inherit;outline-offset:-2px;padding:8px 12px;border-radius:6px;cursor:pointer;';
+      if (item.selected) row.style.color = '#f5a524';
+      row.addEventListener('mouseenter', () => { row.style.background = '#3a3a3a'; });
+      row.addEventListener('mouseleave', () => { row.style.background = 'transparent'; });
       row.addEventListener('click', () => {
         close();
         onPick(item.value);
       });
       menu.appendChild(row);
-    }
+      return row;
+    });
 
     document.body.appendChild(menu);
-    setTimeout(() => document.addEventListener('click', onDocumentClick, true), 0);
+    closeChoiceMenu = close;
+    document.addEventListener('click', onDocumentClick, true);
+    document.addEventListener('keydown', onKey, true);
+    (rows[items.findIndex(item => item.selected)] || rows[0]).focus();
   }
 
   function domReady() {
@@ -603,7 +655,7 @@
     if (!def || typeof def.onPlayerApiReady !== 'function') return;
     apiNotified.add(id);
     try {
-      const result = def.onPlayerApiReady(hostState.api, pluginContexts.get(id));
+      const result = def.onPlayerApiReady(playerApi, pluginContexts.get(id));
       // Plugins may use async hooks (e.g. awaiting a DOM element).
       if (result && typeof result.catch === 'function') {
         result.catch((err) => console.error(`[mirlo:${id}] onPlayerApiReady failed`, err));
@@ -636,8 +688,11 @@
     isEnabled: isPluginEnabled,
     enable: (id) => startPlugin(id),
     disable: (id) => stopPlugin(id),
+    language: boot.language === 'es' ? 'es' : 'en',
     waitForElement,
     showChoiceMenu,
+    activeVideo: findVideo,
+    onVideoEvent,
     audio,
     onAudioReady: (cb) => {
       audio().then(cb);
@@ -665,21 +720,23 @@
     return { name: a, videoData: b };
   }
 
-  function onPlayerApiReady(apiElement) {
-    if (hostState.api) return;
+  function forwardVideoData(a, b) {
+    const { name, videoData } = normalizeVideoDataChange(a, b);
+    if (!name) return;
+    if (name === 'dataloaded') {
+      findVideo()?.dispatchEvent(new CustomEvent('ytmd:src-changed'));
+    }
+    document.dispatchEvent(
+      new CustomEvent('videodatachange', { detail: { name, videoData } })
+    );
+  }
+
+  function attachPlayerApi(apiElement) {
+    if (hostState.api === apiElement) return;
+    hostState.api?.removeEventListener('videodatachange', forwardVideoData);
     hostState.api = apiElement;
-    apiElement.addEventListener('videodatachange', (a, b) => {
-      const { name, videoData } = normalizeVideoDataChange(a, b);
-      if (!name) return;
-      if (name === 'dataloaded') {
-        hostState.dataloaded = true;
-        const video = findVideo();
-        if (video) video.dispatchEvent(new CustomEvent('ytmd:src-changed'));
-      }
-      document.dispatchEvent(
-        new CustomEvent('videodatachange', { detail: { name, videoData } })
-      );
-    });
+    if (!apiElement) return;
+    apiElement.addEventListener('videodatachange', forwardVideoData);
     for (const id of activePlugins) notifyPlayerApi(id);
     report('player-api-loaded', player.state());
   }
@@ -687,33 +744,30 @@
   let video = null;
   let lastSrc = null;
   let lastHref = location.href;
-  let lastTimeReport = 0;
-
-  function attachVideo(v) {
-    if (video === v) return;
-    video = v;
-    for (const name of ['play', 'pause', 'seeked', 'volumechange', 'loadedmetadata', 'emptied']) {
-      v.addEventListener(name, () => {
-        if (name === 'play' || name === 'pause') report('play-or-paused', player.state());
-        else if (name === 'volumechange') report('volume-changed', player.state());
-        else if (name === 'seeked') report('seeked', player.state());
-        else report('video-src-changed', player.state());
-      });
-    }
-    v.addEventListener('timeupdate', () => {
-      const now = performance.now();
-      if (now - lastTimeReport < 950) return;
-      lastTimeReport = now;
-      report('time-changed', player.state());
-    });
+  let lastTimeReport = -Infinity;
+  for (const [name, kind] of Object.entries({
+    play: 'play-or-paused', pause: 'play-or-paused', seeked: 'seeked',
+    volumechange: 'volume-changed', loadedmetadata: 'video-src-changed', emptied: 'video-src-changed',
+  })) {
+    onVideoEvent(name, () => report(kind, player.state()));
   }
+  onVideoEvent('timeupdate', () => {
+    const now = performance.now();
+    if (now - lastTimeReport < 950) return;
+    lastTimeReport = now;
+    report('time-changed', player.state());
+  });
 
   function scan() {
     const v = findVideo();
-    if (v) attachVideo(v);
-    if (v) setupAudio();
-    const apiElement = q('#movie_player');
-    if (apiElement && !hostState.api) onPlayerApiReady(apiElement);
+    if (video !== v) {
+      video = v;
+      lastSrc = null;
+      lastTimeReport = -Infinity;
+      setupAudio(v);
+      document.dispatchEvent(new Event('mirlo:video-changed'));
+    }
+    attachPlayerApi(q('#movie_player'));
     if (location.href !== lastHref) {
       lastHref = location.href;
       report('navigation', player.state());
@@ -731,6 +785,22 @@
   // Low-frequency safety net for SPA state the observer may miss; it reports
   // only when the href or media source actually changed.
   setInterval(scan, 2000);
+
+  // Listen from document start, including the shell's initial 500 ms delay.
+  // An input on this document permanently supersedes its startup restore.
+  let resumeCancelled = false;
+  const inputTypes = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mirlo:user-intent'];
+  function stopWatchingInput() {
+    for (const type of inputTypes) document.removeEventListener(type, cancelResume, true);
+  }
+  function cancelResume(event) {
+    if (event && !event.isTrusted && event.type !== 'mirlo:user-intent') return;
+    resumeCancelled = true;
+    stopWatchingInput();
+  }
+  for (const type of inputTypes) {
+    document.addEventListener(type, cancelResume, { capture: true, passive: true });
+  }
 
   window.__mirlo = {
     version: boot.version || null,
@@ -757,43 +827,20 @@
     restart() {
       return invoke('restart_app');
     },
-    // "Continue where you left off": called once by the shell after the
-    // player API is ready, with the state saved at the last close.
+    cancelResume,
     async resumePlayback(target) {
       const startedAt = performance.now();
-      console.log('[mirlo] resumePlayback:', JSON.stringify(target));
-      if (!target || !target.videoId) {
-        console.log('[mirlo] resumePlayback: no usable target');
-        return false;
-      }
-
-      // Any real user input takes over: never fight the user's choice.
-      // Only trusted (real) events count — page scripts dispatch synthetic
-      // pointer/key events during their own boot.
-      let interacted = false;
-      const onInput = (event) => {
-        if (!event.isTrusted) return;
-        interacted = true;
-      };
-      const inputTypes = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
-      for (const type of inputTypes) {
-        document.addEventListener(type, onInput, { capture: true, passive: true });
-      }
-      const cleanup = () => {
-        for (const type of inputTypes) {
-          document.removeEventListener(type, onInput, { capture: true });
-        }
-      };
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
       // The player element can be re-created during YouTube Music's boot
       // and its API is not necessarily attached when the event fires, so
       // resolve it freshly on every use.
-      const player = () => {
+      const currentPlayer = () => {
         const el = q('#movie_player');
-        return el && typeof el.getVideoData === 'function' ? el : null;
+        return el && !el.classList.contains('ad-showing') && typeof el.getVideoData === 'function' ? el : null;
       };
       const currentId = () => {
-        const el = player();
+        const el = currentPlayer();
         if (!el) return null;
         try {
           const data = el.getVideoData();
@@ -810,12 +857,13 @@
         return Math.abs(v.currentTime - (target.position || 0)) < 15;
       };
       const seekAndPlay = () => {
-        const el = player();
-        if (!el) return;
+        const el = currentPlayer();
+        if (!el || resumeCancelled || currentId() !== target.videoId) return;
         try {
           if ((target.position || 0) > 1 && typeof el.seekTo === 'function') {
             el.seekTo(target.position, true);
           }
+          if (resumeCancelled || currentPlayer() !== el || currentId() !== target.videoId) return;
           if (target.paused) el.pauseVideo && el.pauseVideo();
           else el.playVideo && el.playVideo();
         } catch (err) {
@@ -838,62 +886,46 @@
         a.remove();
       };
 
-      // 1) Wait briefly for the player API and any restored video: YouTube
-      //    Music's own queue restore usually lands within ~1-2 s; if
-      //    nothing shows up we load the saved track right away instead of
-      //    sitting idle. A page reload re-arms the resume from the shell.
-      for (let i = 0; i < 8 && !currentId() && !interacted; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-      if (!interacted) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-      }
-      if (interacted) {
-        console.log('[mirlo] resumePlayback: user interacted, aborting');
-        cleanup();
-        return false;
-      }
-
-      // 2) Restore the position and the play/pause state, then keep a
-      //    longer verification window: YouTube Music's own queue restore
-      //    can finish late (seconds after boot) and override the state —
-      //    it may resume playback on a paused target. Each iteration
-      //    re-navigates if the restored track differs, re-applies the
-      //    state and stops as soon as the target is in place. Real user
-      //    input aborts at any point, so this never fights the user.
-      for (let check = 0; check < 6 && !interacted; check++) {
-        if (currentId() !== target.videoId) {
-          navigateToTarget();
-          // 3 s per attempt: if the router was still booting the click is
-          // ignored, and the next iteration retries promptly.
-          for (let i = 0; i < 12 && !interacted; i++) {
-            if (currentId() === target.videoId) break;
-            await new Promise((resolve) => setTimeout(resolve, 250));
+      let ok = false;
+      let reason = 'timeout';
+      try {
+        if (!target?.videoId) {
+          reason = 'invalid';
+          return false;
+        }
+        // Give the site's queue restore time to settle before using the router.
+        for (let i = 0; i < 8 && !currentId() && !resumeCancelled; i++) await wait(250);
+        if (!resumeCancelled) await wait(300);
+        for (let check = 0; check < 6 && !resumeCancelled; check++) {
+          if (currentId() !== target.videoId) {
+            if (!q('#movie_player')?.classList.contains('ad-showing')) navigateToTarget();
+            for (let i = 0; i < 12 && !resumeCancelled && currentId() !== target.videoId; i++) {
+              await wait(250);
+            }
+          }
+          if (resumeCancelled || currentId() !== target.videoId) continue;
+          seekAndPlay();
+          await wait(1500);
+          if (!resumeCancelled && isApplied()) {
+            ok = true;
+            reason = 'done';
+            break;
           }
         }
-        seekAndPlay();
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        if (isApplied()) break;
-      }
-
-      console.log(
-        '[mirlo] resumePlayback done:',
-        target.videoId,
-        isApplied(),
-        interacted ? 'user-interrupted' : 'ok',
-        Math.round(performance.now() - startedAt) + 'ms'
-      );
-      // Confirm to the shell (it stops re-arming the resume on page loads).
-      try {
+        return ok;
+      } catch (err) {
+        reason = 'error';
+        console.warn('[mirlo] resume failed', err);
+        return false;
+      } finally {
+        // Even early cancellation must disarm restores on subsequent reloads.
+        stopWatchingInput();
         report('resume-done', {
-          ok: isApplied(),
-          reason: interacted ? 'input' : 'done',
-          videoId: target.videoId,
+          ok,
+          reason: resumeCancelled ? 'input' : reason,
           ms: Math.round(performance.now() - startedAt),
         });
-      } catch (_) {}
-      cleanup();
-      return true;
+      }
     },
   };
 

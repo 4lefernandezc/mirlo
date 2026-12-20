@@ -54,7 +54,7 @@ __MIRLO_PLUGINS__.register('playback-speed', {
   },
 
   updatePlaybackSpeed() {
-    const videoElement = document.querySelector('video');
+    const videoElement = __MIRLO_PLUGINS__.activeVideo();
     if (videoElement) {
       videoElement.playbackRate = this.speed;
     }
@@ -223,22 +223,16 @@ __MIRLO_PLUGINS__.register('playback-speed', {
     }
     this.menuObserver = observer;
 
-    const video = document.querySelector('video');
-    if (video) {
-      video.addEventListener('ratechange', this.forcePlaybackRate);
-      video.addEventListener('ytmd:src-changed', this.forcePlaybackRate);
-    }
+    this.offRate = __MIRLO_PLUGINS__.onVideoEvent('ratechange', this.forcePlaybackRate);
+    this.offVideo = __MIRLO_PLUGINS__.onVideoEvent('ytmd:src-changed', this.forcePlaybackRate);
   },
 
   stop() {
     this.menuObserver?.disconnect();
     this.menuObserver = null;
 
-    const video = document.querySelector('video');
-    if (video) {
-      video.removeEventListener('ratechange', this.forcePlaybackRate);
-      video.removeEventListener('ytmd:src-changed', this.forcePlaybackRate);
-    }
+    this.offRate?.();
+    this.offVideo?.();
 
     this.sliderContainer?.remove();
     this.sliderContainer = null;

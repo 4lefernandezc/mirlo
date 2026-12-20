@@ -24,8 +24,8 @@ Use the sliders button in the player's top bar, tray → **Settings…**, or
 `mirlo.exe --settings`. Extension changes use **Reload player**; global shortcut
 changes require restarting the app.
 
-Version 0.1.13 has system-language Settings, categories, search, a
-shortcut editor and a sleep timer.
+From 0.1.14, `mirlo.exe --settings` also opens or focuses Settings if Mirlo
+is already running.
 See [Settings](settings.md).
 
 ## Which extensions are enabled by default?
@@ -83,14 +83,18 @@ Windows: `%LOCALAPPDATA%\Mirlo`. Linux: `$XDG_DATA_HOME/Mirlo`, or
 Logs are under `logs/mirlo.log`, with one rotated `mirlo.log.old`.
 Review logs for personal paths and playback information before sharing them.
 Edit `config.json` by hand only after quitting from the tray.
+If the file is invalid, Mirlo starts with defaults. Before the next save it
+keeps a copy such as `config.invalid-1.json` in the same folder. Existing
+copies remain available. If the backup fails, the save stops.
 
 ## How do portable copies and updates work?
 
 Extract the Windows portable ZIP into a writable folder and run `mirlo.exe`.
 Keep its `data/` folder when replacing the executable for an update.
 
-Windows installed copies and Linux AppImage support signed updates after
-confirmation. Windows portable and Linux `.deb` copies update manually.
+Windows installed copies and Linux AppImage (from 0.1.14) support signed
+updates after confirmation. Linux 0.1.13, Windows portable and Linux `.deb`
+copies update manually.
 Startup checks can be disabled; tray → **Check for updates…** remains available.
 See [installation](install.md#updates).
 

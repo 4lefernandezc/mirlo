@@ -12,7 +12,7 @@
 //! activity updates only when the rendered activity actually changed.
 //!
 //! Gating: enabled by default and works out of the box with the project's
-//! own Discord application ([`DEFAULT_CLIENT_ID`] — a public id, no secret;
+//! own Discord application (`DEFAULT_CLIENT_ID` — a public id, no secret;
 //! Rich Presence uses the local pipe, not OAuth). Users can override it with
 //! their own application id in Settings → General, or turn the whole feature
 //! off with its checkbox.
@@ -23,6 +23,7 @@ use serde_json::Value;
 /// Rich Presence only needs the id for the local IPC handshake — no OAuth,
 /// no tokens, nothing tied to any user account. An empty configured id falls
 /// back to this one, so the feature works without any setup.
+#[cfg(target_os = "windows")]
 pub const DEFAULT_CLIENT_ID: &str = "1560828287050195045";
 
 /// Applies the config (enabled + client id) to the worker.
@@ -36,6 +37,7 @@ pub fn on_player_state(kind: &str, data: &Value) {
 }
 
 /// Encodes one Discord IPC frame.
+#[cfg(any(target_os = "windows", test))]
 fn encode_frame(op: u32, payload: &Value) -> Vec<u8> {
     let json = payload.to_string();
     let bytes = json.as_bytes();
@@ -53,6 +55,7 @@ fn encode_frame(op: u32, payload: &Value) -> Vec<u8> {
 /// playing. The artwork uses the modern client-side external URL support
 /// (`large_image` as an https URL resolves against Discord's external-assets
 /// API; the ack reply shows the resolved `mp:external/...` path).
+#[cfg(any(target_os = "windows", test))]
 fn activity_args(data: &Value, now_secs: i64) -> Option<Value> {
     let title = data.get("title").and_then(Value::as_str)?;
     if title.is_empty() {

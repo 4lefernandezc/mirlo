@@ -1,7 +1,6 @@
 # Settings and sleep timer
 
-Version 0.1.13 includes system-language Settings, categories, search, the
-shortcut editor, per-field save handling and the sleep timer.
+These instructions cover Settings in the 0.1.14 source.
 
 Open Settings with the sliders button in the player, from the tray menu or
 with `mirlo.exe --settings`.
@@ -11,7 +10,7 @@ with `mirlo.exe --settings`.
 Settings includes ad blocking, playback hotkeys, Windows notifications/Discord
 presence, startup update checks, resume playback and close/minimize-to-tray.
 Ad blocking and minimize-to-tray default off; the other switches default on.
-Linux does not implement native notifications or Discord presence.
+Linux hides the Windows-only notification and Discord presence controls.
 Tray **Quit** exits the application even when close-to-tray is enabled.
 
 ## Shortcut editor
@@ -35,6 +34,11 @@ aliases such as `Ctrl`/`Control`) and combinations the OS cannot register.
 On failure the field returns to its saved value. The check temporarily probes
 new combinations without replacing the running bindings.
 **Restart Mirlo to apply changes**; Reload player is not sufficient.
+
+The restart reminder remains visible after other edits, reloading the player
+or reopening Settings. It clears when you restore the startup assignments or
+restart Mirlo. Enabling or disabling Precise volume with global keys assigned
+also changes the active bindings. Volume steps range from 1 to 100 percent.
 
 Availability can change after the check if another application claims the
 combination. Startup registration failures are logged. Global app shortcuts
@@ -60,10 +64,21 @@ on Linux require X11; desktop media keys use MPRIS independently.
 | Quality changer | On | Select an available playback quality |
 | Navigation buttons | Off | Back/forward in the top bar |
 | SponsorBlock | Off | Skip matching segments from the configured service |
-| Album actions | Off | Bulk like/dislike actions in compatible lists |
+| Album actions | Off | Confirms rating changes for loaded tracks in compatible lists |
 | Synced lyrics | On | LRCLib timed lyrics, highlighting and click-to-seek |
 | Custom theme | Native/no-op | Preset palettes and custom CSS; no enable toggle |
 | Settings button | On | Open Settings from the player |
+
+Disabling resume cancels a pending restoration. Choosing another song or using
+media controls during startup also stops restoration.
+
+Use the arrow keys, Home or End in the quality and caption menus. Enter and
+Space select the focused item. Escape returns focus to the original button.
+Changing captions keeps paused playback paused.
+
+Album actions count eligible tracks currently loaded on the page. The
+confirmation covers those rows only. The summary counts rating changes
+visible in the list after one second. It cannot confirm server-side saves.
 
 User overrides take precedence. Silence skipping and SponsorBlock can remove
 natural gaps, intros or outros. Equalizer filter arrays are configured through

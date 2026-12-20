@@ -28,6 +28,8 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
   api: null,
   config: null,
   currentSegments: [],
+  trackId: null,
+  request: null,
 
   // Segments are an array [ [start, end], … ] (upstream segments.ts)
   sortSegments(segments) {
@@ -60,7 +62,7 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
     return compiledSegments;
   },
 
-  async fetchSegments(videoId) {
+  async fetchSegments(videoId, signal) {
     const { apiURL, categories } = this.config;
     const sponsorBlockURL = `${apiURL}/api/skipSegments?videoID=${videoId}&categories=${JSON.stringify(
       categories
@@ -72,6 +74,7 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
           'Content-Type': 'application/json',
         },
         redirect: 'follow',
+        signal,
       });
       if (resp.status !== 200) {
         return [];
@@ -80,20 +83,27 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
       const segments = await resp.json();
       return this.sortSegments(segments.map((submission) => submission.segment));
     } catch (error) {
-      console.log('[mirlo:sponsorblock] request failed:', error);
+      if (!signal.aborted) console.log('[mirlo:sponsorblock] request failed:', error);
       return [];
     }
   },
 
   async videoDataChangeListener(event) {
     if (event.detail.name !== 'dataloaded') return;
-    const videoId = this.api?.getVideoData()?.video_id;
+    this.resetSegments();
+    const videoId = this.api?.getVideoData?.()?.video_id;
     if (!videoId) return;
-    this.currentSegments = await this.fetchSegments(videoId);
+    const request = new AbortController();
+    this.request = request;
+    const segments = await this.fetchSegments(videoId, request.signal);
+    // A late response is stale even if the user went from A to B back to A.
+    if (this.request !== request || this.api?.getVideoData?.()?.video_id !== videoId) return;
+    this.trackId = videoId;
+    this.currentSegments = segments;
   },
 
   timeUpdateListener(e) {
-    if (e.target instanceof HTMLVideoElement) {
+    if (this.trackId && this.trackId === this.api?.getVideoData?.()?.video_id) {
       const target = e.target;
 
       for (const segment of this.currentSegments) {
@@ -106,6 +116,9 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
   },
 
   resetSegments() {
+    this.request?.abort();
+    this.request = null;
+    this.trackId = null;
     this.currentSegments = [];
   },
 
@@ -117,13 +130,9 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
   onPlayerApiReady(api) {
     this.api = api;
 
-    const video = document.querySelector('video');
-    if (!video) return;
-
     document.addEventListener('videodatachange', this.videoDataChangeListener);
-    video.addEventListener('timeupdate', this.timeUpdateListener);
-    // Reset segments on song end
-    video.addEventListener('emptied', this.resetSegments);
+    this.offTime = __MIRLO_PLUGINS__.onVideoEvent('timeupdate', this.timeUpdateListener);
+    this.offEmptied = __MIRLO_PLUGINS__.onVideoEvent('emptied', this.resetSegments);
   },
 
   onConfigChange(newConfig) {
@@ -133,11 +142,9 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
   stop() {
     document.removeEventListener('videodatachange', this.videoDataChangeListener);
 
-    const video = document.querySelector('video');
-    if (!video) return;
-
-    video.removeEventListener('timeupdate', this.timeUpdateListener);
-    video.removeEventListener('emptied', this.resetSegments);
-    this.currentSegments = [];
+    this.offTime?.();
+    this.offEmptied?.();
+    this.resetSegments();
+    this.api = null;
   },
 });

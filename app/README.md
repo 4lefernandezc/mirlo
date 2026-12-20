@@ -42,11 +42,21 @@ Keep build outputs outside the source tree and synced folders.
 
 ### Fast development loop
 
+Build once, using a separate test profile.
+
 ```powershell
 $env:CARGO_TARGET_DIR = "$env:TEMP\mirlo-target"
 $env:MIRLO_DEV_SRC = "$PWD\app\src-tauri"
-cargo run --manifest-path app/src-tauri/Cargo.toml
+$env:MIRLO_DATA_DIR = "$env:TEMP\mirlo-dev-profile"
+cargo build --manifest-path app/src-tauri/Cargo.toml
+& "$env:CARGO_TARGET_DIR\debug\mirlo.exe"
 ```
+
+For subsequent bridge or extension changes, quit Mirlo from the tray and
+rerun **only the last line** in the same shell. Running `cargo run` again
+can rebuild the embedded fallback sources. Close any other Mirlo instance
+before testing a separate profile. The renderer tests also run directly
+with `node --test tools/tests/*.test.mjs` and require no native compilation.
 
 | Change | Apply it |
 | --- | --- |
@@ -65,8 +75,8 @@ Unset the override when checking embedded sources or packaging:
 Remove-Item Env:MIRLO_DEV_SRC -ErrorAction SilentlyContinue
 ```
 
-Linux uses the same variables, for example
-`MIRLO_DEV_SRC="$PWD/app/src-tauri" CARGO_TARGET_DIR="$HOME/.cache/mirlo-target" cargo run --manifest-path app/src-tauri/Cargo.toml`.
+Linux uses the same variables. Run `"$CARGO_TARGET_DIR/debug/mirlo"`
+directly after the initial debug build with `MIRLO_DEV_SRC` exported.
 
 ## Configuration and extensions
 
@@ -109,9 +119,13 @@ cargo test --manifest-path app/src-tauri/Cargo.toml --lib
 node --test tools/tests/*.test.mjs
 ```
 
-Linux packaging checks:
+Linux packaging and integration checks use `xvfb` and `xauth` for a virtual
+display. The offline audio test also uses `python3-gi` and
+`gir1.2-webkit2-4.1` with the system Python interpreter on Ubuntu.
 
 ```sh
 python3 tools/tests/test_linux_packaging.py
 python3 tools/tests/appimage-candidate/test_wrapper.py
+WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a /usr/bin/python3 -B tools/tests/test_web_audio.py
+xvfb-run -a cargo test --manifest-path app/src-tauri/Cargo.toml --lib -- --ignored --exact updates::tests::gtk_update_requires_explicit_confirmation
 ```

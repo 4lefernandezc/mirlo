@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::logging::log_error;
 
@@ -111,6 +111,13 @@ impl Config {
                         {
                             return Err("unknown plugin or invalid options".into());
                         }
+                        if id == "precise-volume"
+                            && options
+                                .get("steps")
+                                .is_some_and(|steps| !matches!(steps.as_u64(), Some(1..=100)))
+                        {
+                            return Err("volume step must be an integer from 1 to 100".into());
+                        }
                     }
                 }
                 _ => return Err(format!("invalid settings field: {key}")),
@@ -157,6 +164,12 @@ pub fn load() -> Config {
     match std::fs::read_to_string(&path) {
         Ok(text) => match serde_json::from_str::<Config>(&text) {
             Ok(mut config) => {
+                // Older Settings allowed zero, which always behaved like 1%.
+                if let Some(volume) = config.plugins.get_mut("precise-volume") {
+                    if volume["steps"] == 0 {
+                        volume["steps"] = Value::from(1);
+                    }
+                }
                 if config.version < CONFIG_VERSION {
                     config = migrate(config);
                 }
@@ -193,12 +206,45 @@ fn migrate(mut config: Config) -> Config {
 pub fn save(config: &Config) -> Result<(), String> {
     let dir = app_data_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("create dir: {e}"))?;
+    save_to(&config_path(), config)
+}
+
+fn save_to(path: &Path, config: &Config) -> Result<(), String> {
     let text = serde_json::to_string_pretty(config).map_err(|e| format!("serialize: {e}"))?;
-    let path = config_path();
+    // A malformed file falls back to defaults at startup. Preserve its exact
+    // bytes before even an automatic volume save can replace it.
+    match std::fs::read(path) {
+        Ok(data) if serde_json::from_slice::<Config>(&data).is_err() => {
+            preserve_invalid(path, &data).map_err(|e| format!("back up invalid config: {e}"))?;
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("read: {e}")),
+        _ => {}
+    }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text).map_err(|e| format!("write: {e}"))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("rename: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("rename: {e}"))?;
     Ok(())
+}
+
+fn preserve_invalid(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut index = 1;
+    loop {
+        let backup = path.with_extension(format!("invalid-{index}.json"));
+        match std::fs::File::create_new(&backup) {
+            Ok(mut file) => {
+                file.write_all(data)?;
+                return file.sync_all();
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&backup).is_ok_and(|saved| saved == data) {
+                    return Ok(());
+                }
+                index += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 /// Writes the config file on first run so users can discover and edit it.
@@ -213,6 +259,31 @@ pub fn ensure_stored(config: &Config) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_saves_preserve_invalid_files_without_overwriting_previous_backups() {
+        let dir = std::env::temp_dir().join(format!("mirlo-config-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let first = dir.join("config.invalid-1.json");
+        let second = dir.join("config.invalid-2.json");
+        let config = Config::default();
+        save_to(&path, &config).unwrap();
+        save_to(&path, &config).unwrap();
+        assert!(!first.exists());
+        std::fs::write(&path, b"{broken").unwrap();
+        save_to(&path, &config).unwrap();
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        save_to(&path, &config).unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"{broken");
+        assert_eq!(std::fs::read(&second).unwrap(), [0xff, 0xfe]);
+        let restored: Config = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(restored.plugins, config.plugins);
+        for file in [first, second, path] {
+            std::fs::remove_file(file).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn settings_patches_preserve_toggles_siblings_and_renderer_updates() {
@@ -256,6 +327,25 @@ mod tests {
         ] {
             assert!(config.patched(patch).is_err());
             assert_eq!(config, Config::default());
+        }
+    }
+
+    #[test]
+    fn volume_steps_match_the_renderer_range() {
+        for value in [
+            serde_json::json!(0),
+            serde_json::json!(101),
+            serde_json::json!(1.5),
+            serde_json::json!("1"),
+        ] {
+            assert!(Config::default()
+                .patched(serde_json::json!({"plugins":{"precise-volume":{"steps": value}}}))
+                .is_err());
+        }
+        for value in [1, 100] {
+            assert!(Config::default()
+                .patched(serde_json::json!({"plugins":{"precise-volume":{"steps": value}}}))
+                .is_ok());
         }
     }
 

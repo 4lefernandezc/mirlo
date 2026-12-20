@@ -1,4 +1,4 @@
-//! Settings follow the OS user's language; unsupported languages use English.
+//! Mirlo follows the OS user's language. Unsupported languages use English.
 
 fn language(locale: &str) -> &'static str {
     if locale
@@ -38,8 +38,27 @@ pub fn settings_language() -> &'static str {
     "en"
 }
 
+pub fn tray_labels(language: &str) -> [&'static str; 4] {
+    if language == "es" {
+        [
+            "Ajustes…",
+            "Buscar actualizaciones…",
+            "Mostrar / Ocultar",
+            "Salir",
+        ]
+    } else {
+        ["Settings…", "Check for updates…", "Show / Hide", "Quit"]
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tray_follows_settings_locale() {
+        assert_eq!(super::tray_labels(super::language("es-ES"))[0], "Ajustes…");
+        assert_eq!(super::tray_labels(super::language("fr"))[3], "Quit");
+    }
+
     #[test]
     fn spanish_variants_and_english_fallback() {
         for locale in ["es", "es-ES", "es-MX", "es_AR.UTF-8", "ES_cl"] {

@@ -43,8 +43,8 @@ __MIRLO_PLUGINS__.register('settings-button', {
     const button = document.createElement('button');
     button.type = 'button';
     button.id = 'mirlo-settings-button';
-    button.title = 'Mirlo settings';
-    button.setAttribute('aria-label', 'Mirlo settings');
+    button.title = __MIRLO_PLUGINS__.language === 'es' ? 'Ajustes de Mirlo' : 'Mirlo settings';
+    button.setAttribute('aria-label', button.title);
 
     const svg = document.createElementNS(svgNs, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');

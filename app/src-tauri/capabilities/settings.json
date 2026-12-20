@@ -11,6 +11,7 @@
     "allow-get-path",
     "allow-get-plugin-manifest",
     "allow-get-settings-locale",
+    "allow-get-settings-runtime",
     "allow-patch-settings",
     "allow-get-sleep-timer",
     "allow-set-sleep-timer",

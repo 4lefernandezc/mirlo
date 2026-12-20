@@ -1,9 +1,9 @@
 //! Playback resume state ("continue where you left off").
 //!
-//! The shell mirrors the latest `report_player_state` payload into
+//! The shell mirrors the last resumable media snapshot into
 //! `playback.json` (throttled to one write every 30 s plus a final write
 //! on close/restart), and applies it once per app launch: after the first
-//! `player-api-loaded` of the run the bridge seeks to the saved position,
+//! stable `bridge-ready` of the run the bridge seeks to the saved position,
 //! loads the saved video if YouTube Music restored a different one, and
 //! restores the play/pause state. Gated by `config.resume_playback`.
 
@@ -38,17 +38,48 @@ fn path() -> PathBuf {
     crate::config::app_data_dir().join("playback.json")
 }
 
-/// Builds a resume state from a `report_player_state` payload. Returns
-/// `None` when the payload has no usable video id (e.g. nothing played).
-pub fn from_player_state(data: &Value) -> Option<PlaybackState> {
-    let video_id = data.get("videoId")?.as_str()?.to_string();
-    if video_id.is_empty() {
+/// The timer needs the current snapshot (including ads and ended tracks).
+/// An exit during an ad or a page load should still save the last song.
+#[derive(Default)]
+pub struct PlayerState {
+    pub current: Option<Value>,
+    pub resumable: Option<PlaybackState>,
+}
+
+impl PlayerState {
+    pub fn report(&mut self, kind: &str, data: &Value) -> Option<PlaybackState> {
+        match kind {
+            "bridge-ready" => {
+                self.current = None;
+                return None;
+            }
+            "time-changed" | "play-or-paused" | "video-src-changed" | "player-api-loaded"
+            | "navigation" | "volume-changed" | "seeked" => self.current = Some(data.clone()),
+            _ => return None, // Control messages never replace media snapshots.
+        }
+        let snapshot = from_player_state(data)?;
+        self.resumable = Some(snapshot.clone());
+        Some(snapshot)
+    }
+}
+
+fn from_player_state(data: &Value) -> Option<PlaybackState> {
+    let video_id = data.get("videoId")?.as_str()?;
+    let position = data.get("time")?.as_f64()?;
+    if video_id.is_empty()
+        || position < 0.0
+        || data["isAd"] == true
+        || data["ended"] == true
+        || data
+            .get("duration")
+            .is_some_and(|d| d.as_f64().unwrap_or_default() <= 0.0)
+    {
         return None;
     }
     Some(PlaybackState {
-        video_id,
-        position: data.get("time").and_then(Value::as_f64).unwrap_or(0.0),
-        paused: data.get("paused").and_then(Value::as_bool).unwrap_or(false),
+        video_id: video_id.to_owned(),
+        position,
+        paused: data.get("paused")?.as_bool()?,
         title: data
             .get("title")
             .and_then(Value::as_str)
@@ -99,7 +130,7 @@ pub fn load() -> Option<PlaybackState> {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_player_state, PlaybackState};
+    use super::{from_player_state, PlaybackState, PlayerState};
     use serde_json::json;
 
     #[test]
@@ -125,11 +156,46 @@ mod tests {
     }
 
     #[test]
-    fn defaults_missing_fields() {
-        let state = from_player_state(&json!({ "videoId": "x" })).expect("should parse");
-        assert_eq!(state.position, 0.0);
-        assert!(!state.paused);
-        assert!(state.title.is_none());
+    fn incomplete_media_does_not_invent_a_playing_position() {
+        for data in [
+            json!({"videoId": "x"}),
+            json!({"videoId": "x", "time": 0}),
+            json!({"videoId": "x", "time": -1, "paused": true}),
+            json!({"videoId": "x", "time": 0, "paused": true, "duration": null}),
+        ] {
+            assert!(from_player_state(&data).is_none());
+        }
+    }
+
+    #[test]
+    fn control_reports_preserve_the_paused_song_and_timer_eligibility() {
+        let mut player = PlayerState::default();
+        let mut timer = crate::sleep_timer::SleepTimer::default();
+        let song = json!({"videoId": "song", "time": 94, "paused": true, "duration": 210});
+        let saved = player.report("play-or-paused", &song).unwrap();
+        assert_eq!(saved.position, 94.0);
+        assert!(saved.paused);
+        let ack = json!({"videoId": "song", "ok": true, "reason": "done"});
+        assert!(player.report("resume-done", &ack).is_none());
+        assert!(player.report("unknown", &song).is_none());
+        assert_eq!(player.current.as_ref(), Some(&song));
+        assert!(timer.set("track", player.current.as_ref(), 0).is_ok());
+        for (kind, data) in [
+            (
+                "time-changed",
+                json!({"videoId":"ad", "isAd":true, "time":2, "duration":15, "paused":false}),
+            ),
+            (
+                "video-src-changed",
+                json!({"videoId":"song", "ended":true, "time":210, "duration":210, "paused":true}),
+            ),
+            ("bridge-ready", json!({})),
+        ] {
+            assert!(player.report(kind, &data).is_none());
+            assert!(timer.set("track", player.current.as_ref(), 0).is_err());
+            assert_eq!(player.resumable.as_ref(), Some(&saved));
+        }
+        assert!(player.current.is_none());
     }
 
     #[test]

@@ -45,6 +45,7 @@ __MIRLO_PLUGINS__.register('disable-autoplay', {
   },
 
   playListener(event) {
+    if (event.target !== __MIRLO_PLUGINS__.activeVideo()) return;
     if (Date.now() > this.armedUntil) return;
     if (this.userInitiated()) return;
     if (typeof event.target?.pause === 'function') event.target.pause();

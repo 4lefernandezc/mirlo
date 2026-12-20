@@ -1,6 +1,13 @@
 // Probe the actual player host: navigator.onLine alone misses DNS failures.
 (() => {
   const playerUrl = 'https://music.youtube.com/';
+  if (window.location.search === '?lang=es') {
+    document.documentElement.lang = 'es';
+    document.querySelector('h1').textContent = 'Conecta Mirlo a internet';
+    document.querySelector('p').textContent =
+      'Para escuchar música necesitas conexión a internet. Mirlo volverá a conectarse automáticamente.';
+    document.querySelector('a').textContent = 'Volver a intentar';
+  }
   let checking = false;
 
   async function checkConnection() {

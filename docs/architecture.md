@@ -1,7 +1,7 @@
 # Architecture
 
-This describes version 0.1.13, including system-language/searchable Settings,
-the shortcut editor, field-patch saves and the sleep timer.
+This describes the 0.1.14 source, including playback recovery, the extension
+host, Settings, local storage and the sleep timer.
 
 ## Components
 
@@ -34,6 +34,8 @@ The data root resolves in this order:
    `~/.local/share/Mirlo`.
 
 App-owned files include `config.json`, `playback.json` and `logs/mirlo.log`.
+Before replacing an invalid configuration, the writer preserves its original
+bytes in a numbered `config.invalid-<n>.json` file or returns a save error.
 Windows also stores `window-state.json` and the persistent WebView2 profile
 under this root; Linux's web profile is managed by WebKitGTK/Tauri.
 Configuration has general fields plus a per-extension `plugins` map.
@@ -47,17 +49,25 @@ before replacing in-memory state. Failure restores the edited Settings control.
 defaults for existing configurations. `hotkeys.rs` parses these and the
 precise-volume bindings, checks duplicates by normalized shortcut identity and
 probes new enabled combinations with the OS before saving changed bindings.
-Running assignments remain unchanged until restart. A competing application
-can claim a key after a successful check. Startup logs registration failures
-without stopping the player. Playback bindings are edited only through the
-local Settings patch command; full-config writes from the player preserve them.
+Running assignments remain unchanged until restart. Settings compares the
+configured active bindings against those requested at process launch. The
+restart reminder survives player reloads and closing the Settings window.
+A competing application can claim a key after a successful check. Startup logs
+registration failures without stopping the player. Only local Settings patches
+can edit playback bindings. Full-config writes from the player preserve them.
 
 Renderer extension saves also send and merge field patches. Automatic volume
 persistence writes only `savedVolume`, not a stale snapshot of shortcut options.
 
 Playback state is mirrored at a throttled interval and flushed on exit/restart.
-Restoration uses the official player's router, verifies the target track and
-stops on real user input.
+The timer sees the current media including ads and ended tracks. The resume
+file uses the last valid non-ad track, with an explicit position and pause
+state. Control acknowledgements leave both snapshots alone. A new bridge
+clears stale timer eligibility until the page reports fresh media.
+
+Restoration uses the official player's router and checks the target before
+seeking or changing playback. It stops on trusted user input, shell media
+controls or disabling resume. Early cancellation also disarms later retries.
 
 ## Bridge and permissions
 
@@ -70,8 +80,8 @@ Tauri commands must appear in both `build.rs` and the invoke handler.
 `capabilities/main.json` grants the remote player the configuration, state,
 path, reload/restart and open-Settings command surface.
 `capabilities/settings.json` is local-only and grants the Settings manifest,
-locale, field-patch and timer controls. Those additional commands are not
-granted to the remote player.
+locale, platform and pending restart state, field-patch and timer controls.
+Those additional commands are unavailable to the remote player.
 
 Player reports drive native media status, notifications, playback persistence
 and timer synchronization. Renderer code never receives the updater signing key.
@@ -84,10 +94,20 @@ Twenty scripts under `app/src-tauri/plugins/` register with
 Configuration combines defaults with user overrides; styles use adopted
 stylesheets. UI controls are built with DOM APIs to work with Trusted Types.
 
-The host creates an AudioContext/media-element source on demand when an enabled
-extension declares `audio: true`. Consumers use the host's `audio()` accessor;
-`ytmd:audio-can-play` is also emitted. Equalizer filters are configurable in
-JSON, with a bass-booster option in Settings; there is no visual band editor.
+The bridge installs document event hooks and its inactivity interval once.
+Extensions can use `activeVideo()` and `onVideoEvent(type, handler)` to follow
+replacement video elements while ignoring preloads. The API handle follows
+the current player without re-running plugin UI hooks. SponsorBlock cancels
+earlier requests and checks request identity and track ID before using results.
+
+The host creates an AudioContext on demand when an enabled extension declares
+`audio: true`. Each video has a reusable media source. Only the active source
+feeds the shared unity-gain input returned by `audio()`. The bridge also emits
+`ytmd:audio-can-play`. Equalizer filters form one series path to the output.
+The silence analyser taps the input independently and stops polling on pause.
+Custom filters are configurable in JSON. Settings offers a bass-booster preset.
+The WebKitGTK integration test compares a synthetic PCM signal with the output
+of two neutral filters using an offline audio context.
 
 Lyrics use LRCLib with retries, cached searches and next-track prefetching.
 Timed lyrics replace compatible native Lyrics descriptions and also appear in
@@ -132,9 +152,11 @@ operations fail. **That fallback loses renderer isolation**, logs a warning and
 allows startup. `.deb`/source builds do not run the AppImage probe.
 
 The updater checks the GitHub release manifest, verifies signatures against
-the embedded public key and installs only after confirmation. Windows portable
-and Linux `.deb` copies use manual updates. Linux packaging signs only final
-assembled artifacts and includes [corresponding sources](linux-sources.md).
+the embedded public key and installs only after confirmation. Linux uses GTK
+dialogs on the event loop. Only Tauri AppImage bundles with an existing image
+file can self-update on Linux. Windows portable and Linux `.deb` copies use
+manual updates. Linux packaging signs only final assembled artifacts and
+includes [corresponding sources](linux-sources.md).
 
 ## Current limits
 
@@ -146,3 +168,6 @@ assembled artifacts and includes [corresponding sources](linux-sources.md).
   15–60-minute waits, actual suspension or signed-in song/ad transitions.
 - The shortcut editor's OS-conflict and key-routing behavior has no Linux
   desktop runtime verification.
+- The isolated GTK confirmation test does not install an update. An upgrade
+  between signed AppImages and live Web Audio playback across song changes
+  still need end-to-end validation.

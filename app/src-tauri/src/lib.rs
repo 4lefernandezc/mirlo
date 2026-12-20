@@ -41,9 +41,9 @@ const BRIDGE_JS: &str = include_str!("bridge.js");
 /// Shared shell state managed by Tauri.
 struct AppState {
     config: Mutex<Config>,
-    last_player_state: Mutex<Option<Value>>,
-    /// Saved playback to apply once after launch (taken on the first
-    /// `player-api-loaded` of this run).
+    startup_bindings: [String; 5],
+    player: Mutex<playback::PlayerState>,
+    /// Saved playback to apply once after launch.
     resume_target: Mutex<Option<playback::PlaybackState>>,
     /// When the latest `bridge-ready` arrived (the resume waits for the
     /// page to settle: YouTube Music can reload it during boot).
@@ -106,16 +106,11 @@ fn player_is_focused(app: &AppHandle) -> bool {
 }
 
 fn create_tray(app: &tauri::App) -> tauri::Result<()> {
-    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-    let check_updates = MenuItem::with_id(
-        app,
-        "check-updates",
-        "Check for updates…",
-        true,
-        None::<&str>,
-    )?;
-    let toggle = MenuItem::with_id(app, "toggle", "Show / Hide", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let [settings, check, toggle, quit] = locale::tray_labels(locale::settings_language());
+    let settings = MenuItem::with_id(app, "settings", settings, true, None::<&str>)?;
+    let check_updates = MenuItem::with_id(app, "check-updates", check, true, None::<&str>)?;
+    let toggle = MenuItem::with_id(app, "toggle", toggle, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&settings, &check_updates, &toggle, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
@@ -165,6 +160,7 @@ fn debug_browser_args() -> Option<String> {
 fn open_settings_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
         let _ = window.show();
+        let _ = window.unminimize();
         let _ = window.set_focus();
         return;
     }
@@ -247,6 +243,7 @@ fn create_main_window(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let boot = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
+        "language": locale::settings_language(),
         "config": config,
     });
     // Order: boot config → core bridge (defines the plugin host) → plugin
@@ -334,9 +331,24 @@ fn get_settings_locale() -> &'static str {
     locale::settings_language()
 }
 
+#[tauri::command]
+fn get_settings_runtime(state: tauri::State<'_, AppState>) -> Result<Value, String> {
+    let config = state.config.lock().map_err(|_| "config lock poisoned")?;
+    Ok(serde_json::json!({
+        "windows": cfg!(windows),
+        "restartPending": state.startup_bindings != hotkeys::active_bindings(&config)
+    }))
+}
+
 fn store_config(app: &AppHandle, current: &mut Config, next: Config) -> Result<Config, Value> {
     hotkeys::check_changes(app, current, &next)?;
     config::save(&next)?;
+    if current.resume_playback && !next.resume_playback {
+        if let Ok(mut target) = app.state::<AppState>().resume_target.lock() {
+            *target = None;
+        }
+        eval_in_player(app, "window.__mirlo?.cancelResume()");
+    }
     if current.adblock != next.adblock {
         adblock::set_enabled(next.adblock);
     }
@@ -386,9 +398,10 @@ fn set_sleep_timer(
     preset: String,
 ) -> Result<Value, String> {
     let player = state
-        .last_player_state
+        .player
         .lock()
         .map_err(|_| "player lock poisoned")?
+        .current
         .clone();
     let snapshot = state
         .sleep_timer
@@ -519,20 +532,16 @@ fn report_player_state(
         notifications::on_track_change(&data, enabled && !player_is_focused(&app));
     }
 
-    if let Ok(mut last) = state.last_player_state.lock() {
-        *last = Some(data.clone());
-    }
-
     // Mirror the playback state to disk (throttled) so "continue where you
     // left off" survives even a hard kill; the close path writes the final
     // state.
-    let resume_enabled = state
-        .config
+    let snapshot = state
+        .player
         .lock()
-        .map(|c| c.resume_playback)
-        .unwrap_or(false);
-    if resume_enabled {
-        if let Some(playback_state) = playback::from_player_state(&data) {
+        .ok()
+        .and_then(|mut player| player.report(&kind, &data));
+    if let Some(playback_state) = snapshot {
+        if state.config.lock().is_ok_and(|c| c.resume_playback) {
             playback::save_throttled(&playback_state);
         }
     }
@@ -641,11 +650,11 @@ fn save_playback(app_state: &AppState) {
         return;
     }
     let last = app_state
-        .last_player_state
+        .player
         .lock()
         .ok()
-        .and_then(|last| last.clone());
-    if let Some(playback_state) = last.as_ref().and_then(playback::from_player_state) {
+        .and_then(|player| player.resumable.clone());
+    if let Some(playback_state) = last {
         playback::save(&playback_state);
     }
 }
@@ -704,10 +713,12 @@ pub fn run() {
     configure_webkit_sandbox(); // Before GTK or worker threads read the environment.
     logging::init();
     // Resolved log path (installed vs portable), for the fatal-error boxes.
+    #[cfg(target_os = "windows")]
     let log_file = data_root::root().join("logs").join("mirlo.log");
     // Under `windows_subsystem = "windows"` a panic would close the app
     // without any trace: write it to the log and surface a native box.
     let default_hook = std::panic::take_hook();
+    #[cfg(target_os = "windows")]
     let log_file_for_panic = log_file.clone();
     std::panic::set_hook(Box::new(move |info| {
         logging::emergency(&format!("panic: {info}"));
@@ -724,8 +735,12 @@ pub fn run() {
     let result = tauri::Builder::default()
         // The single-instance plugin must be registered first: a second
         // launch focuses the existing window and exits.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            focus_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|arg| arg == "--settings") {
+                open_settings_detached(app);
+            } else {
+                focus_main_window(app);
+            }
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -746,7 +761,7 @@ pub fn run() {
                 log_error!("could not write initial config: {err}");
             }
             // "Continue where you left off": seed the resume target before the
-            // window loads (applied on the first player-api-loaded of this run).
+            // window loads (applied after bridge-ready settles).
             let resume_target = if config.resume_playback {
                 playback::load()
             } else {
@@ -754,7 +769,8 @@ pub fn run() {
             };
             app.manage(AppState {
                 config: Mutex::new(config.clone()),
-                last_player_state: Mutex::new(None),
+                startup_bindings: hotkeys::active_bindings(&config),
+                player: Mutex::new(playback::PlayerState::default()),
                 resume_target: Mutex::new(resume_target),
                 bridge_ready_at: Mutex::new(None),
                 resume_attempts: Mutex::new(0),
@@ -793,6 +809,7 @@ pub fn run() {
             get_path,
             get_plugin_manifest,
             get_settings_locale,
+            get_settings_runtime,
             patch_settings,
             get_sleep_timer,
             set_sleep_timer,

@@ -63,8 +63,10 @@ ytmusic-player[player-ui-state_='MINIPLAYER'] #volumeHud {
       return;
     }
 
-    volumeHud.style.top = showVideo
-      ? `${(document.querySelector('ytmusic-player').clientHeight - document.querySelector('video').clientHeight) / 2}px`
+    const player = document.querySelector('ytmusic-player');
+    const video = __MIRLO_PLUGINS__.activeVideo();
+    volumeHud.style.top = showVideo && player && video
+      ? `${(player.clientHeight - video.clientHeight) / 2}px`
       : '0';
   },
 
@@ -96,7 +98,7 @@ ytmusic-player[player-ui-state_='MINIPLAYER'] #volumeHud {
         // Video-toggle handles hud positioning on its own
         const videoMode = () =>
           api.getPlayerResponse().videoDetails?.musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV';
-        document.querySelector('video')?.addEventListener('ytmd:src-changed', () =>
+        this.offVideo = __MIRLO_PLUGINS__.onVideoEvent('ytmd:src-changed', () =>
           this.moveVolumeHud(videoMode())
         );
       }
@@ -388,6 +390,7 @@ ytmusic-player[player-ui-state_='MINIPLAYER'] #volumeHud {
   },
 
   stop() {
+    this.offVideo?.();
     const handlers = this.handlers || {};
     const playerbar = document.querySelector('ytmusic-player-bar');
     const panel = document.querySelector('#main-panel');

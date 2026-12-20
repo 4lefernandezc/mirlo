@@ -51,7 +51,7 @@ __MIRLO_PLUGINS__.register('captions-selector', {
   hidden: false,
 
   buildButton() {
-    const label = 'Captions';
+    const label = __MIRLO_PLUGINS__.language === 'es' ? 'Subtítulos' : 'Captions';
 
     // A plain button with our own styles: a bare `yt-icon-button` custom
     // element renders as a 300x300 unstyled block in YT Music.
@@ -59,6 +59,7 @@ __MIRLO_PLUGINS__.register('captions-selector', {
     button.className = 'mirlo-icon-button player-captions-button';
     button.type = 'button';
     button.setAttribute('aria-label', label);
+    button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('title', label);
 
     const svgNs = 'http://www.w3.org/2000/svg';
@@ -114,6 +115,7 @@ __MIRLO_PLUGINS__.register('captions-selector', {
   chooseCaptions(event) {
     const playerApi = this.api;
     if (!playerApi) return;
+    const es = __MIRLO_PLUGINS__.language === 'es';
 
     if (this.captionTrackList?.length) {
       const currentCaptionTrack = playerApi.getOption('captions', 'track');
@@ -121,14 +123,14 @@ __MIRLO_PLUGINS__.register('captions-selector', {
         ? this.captionTrackList.findIndex(
             (track) => track.languageCode === currentCaptionTrack.languageCode
           )
-        : null;
+        : -1;
 
       const items = this.captionTrackList.map((track, index) => ({
         label: track.displayName,
         value: index,
         selected: index === currentIndex,
       }));
-      items.push({ label: 'None', value: null, selected: currentIndex === -1 });
+      items.push({ label: es ? 'Ninguno' : 'None', value: null, selected: currentIndex === -1 });
 
       __MIRLO_PLUGINS__.showChoiceMenu(event.currentTarget, items, (index) => {
         const newCaptions = index === null ? undefined : this.captionTrackList[index];
@@ -138,16 +140,15 @@ __MIRLO_PLUGINS__.register('captions-selector', {
           playerApi.setOption('captions', 'track', {
             languageCode: newCaptions.languageCode,
           });
-          this.toast(`Captions: ${newCaptions.displayName}`);
+          this.toast(`${es ? 'Subtítulos' : 'Captions'} · ${newCaptions.displayName}`);
         } else {
           playerApi.setOption('captions', 'track', {});
-          this.toast('Captions disabled');
+          this.toast(es ? 'Subtítulos desactivados' : 'Captions disabled');
         }
 
-        setTimeout(() => playerApi.playVideo(), 0);
       });
     } else {
-      this.toast('No captions available');
+      this.toast(es ? 'No hay subtítulos disponibles' : 'No captions available');
     }
   },
 
@@ -165,9 +166,7 @@ __MIRLO_PLUGINS__.register('captions-selector', {
 
     this.captionTrackList = this.api.getOption('captions', 'tracklist') ?? [];
 
-    document
-      .querySelector('video')
-      ?.addEventListener('ytmd:src-changed', this.videoChangeListener);
+    this.offVideo = __MIRLO_PLUGINS__.onVideoEvent('ytmd:src-changed', this.videoChangeListener);
   },
 
   onConfigChange(newConfig) {
@@ -176,9 +175,7 @@ __MIRLO_PLUGINS__.register('captions-selector', {
 
   stop() {
     this.api?.unloadModule('captions');
-    document
-      .querySelector('video')
-      ?.removeEventListener('ytmd:src-changed', this.videoChangeListener);
+    this.offVideo?.();
     this.captionsSettingsButton?.remove();
     this.captionsSettingsButton = null;
   },

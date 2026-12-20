@@ -7,6 +7,7 @@ const source = readFileSync(new URL('../../app/src-tauri/plugins/disable-autopla
 
 function load() {
   let definition;
+  let video;
   const listeners = new Map();
   const document = {
     addEventListener(type, listener, options) {
@@ -19,6 +20,7 @@ function load() {
   const context = {
     document,
     __MIRLO_PLUGINS__: {
+      activeVideo: () => video,
       register(id, plugin) {
         assert.equal(id, 'disable-autoplay');
         definition = plugin;
@@ -30,14 +32,15 @@ function load() {
   for (const key of Object.keys(definition)) {
     if (typeof definition[key] === 'function') definition[key] = definition[key].bind(definition);
   }
-  return { definition, listeners, document };
+  return { definition, listeners, document, select: (v) => { video = v; } };
 }
 
 function setup() {
-  const { definition, listeners } = load();
+  const { definition, listeners, select } = load();
   const calls = { apiPause: 0, videoPause: 0 };
   const api = { pauseVideo: () => (calls.apiPause += 1) };
   const video = { pause: () => (calls.videoPause += 1) };
+  select(video);
   definition.config = { applyOnce: false };
   definition.onPlayerApiReady(api);
   return { definition, listeners, calls, video };
@@ -48,6 +51,7 @@ test('an automatic track change is paused and a late auto-start too', () => {
   definition.eventListener({ detail: { name: 'dataloaded' } });
   assert.equal(calls.apiPause, 1);
 
+  definition.playListener({ target: { pause: () => assert.fail('preloaded video') } });
   definition.playListener({ target: video });
   assert.equal(calls.videoPause, 1);
 });

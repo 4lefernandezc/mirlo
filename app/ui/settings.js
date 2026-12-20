@@ -23,6 +23,8 @@
     ['discord_rpc', 'Discord Rich Presence', 'Integrations', 'now', 'Shows what you are listening to while Discord is running.'],
   ];
   let fullConfig;
+  let runtime;
+  let pendingReload = false;
   let translate = (text) => text;
   let saveQueue = Promise.resolve();
   const rows = [];
@@ -38,7 +40,9 @@
     return element;
   };
   const status = (text, error = false) => {
-    el('status').textContent = text;
+    const reminder = runtime?.restartPending ? translate('Restart Mirlo to apply') :
+      pendingReload ? translate('Reload required') : '';
+    el('status').textContent = [text, reminder].filter(Boolean).join(' · ');
     el('status').dataset.error = String(error);
   };
   const getPath = (object, path) => path.reduce((value, key) => value?.[key], object);
@@ -82,8 +86,18 @@
       status(translate('Saving…'));
       try {
         fullConfig = await invoke('patch_settings', { patch });
-        status(translate(apply === 'restart' ? 'Saved. Restart Mirlo to apply.' :
-          apply === 'reload' ? 'Saved. Reload the player to apply.' : 'Saved. Applies immediately.'));
+        if (apply === 'reload') pendingReload = true;
+        // The native assignments survive a player reload and closing Settings.
+        // A runtime query failure must never roll back an already saved field.
+        if (apply === 'restart' || patch.plugins?.['precise-volume']?.enabled !== undefined) {
+          try {
+            runtime = await invoke('get_settings_runtime');
+          } catch (_) {
+            runtime.restartPending = true;
+          }
+        }
+        status(translate(apply === 'now' && !runtime.restartPending && !pendingReload ?
+          'Saved. Applies immediately.' : 'Saved.'));
         filter();
       } catch (error) {
         status(`${translate('Could not save. Your previous settings are unchanged.')} ${saveError(error)}`, true);
@@ -121,6 +135,7 @@
 
   function renderGeneral() {
     for (const [key, title, category, apply, description] of generalFields) {
+      if (!runtime.windows && (key === 'notifications' || key === 'discord_rpc')) continue;
       const label = node('label', undefined, 'field inline');
       const control = node('input');
       control.type = 'checkbox';
@@ -317,9 +332,11 @@
 
   async function init() {
     try {
-      const [language, manifest, config] = await Promise.all([
+      const [language, manifest, config, platform] = await Promise.all([
         invoke('get_settings_locale'), invoke('get_plugin_manifest'), invoke('get_config'),
+        invoke('get_settings_runtime'),
       ]);
+      runtime = platform;
       document.documentElement.lang = language === 'es' ? 'es' : 'en';
       translate = (text) => language === 'es' ? (window.__MIRLO_SETTINGS_ES__[text] ?? text) : text;
       document.title = `Mirlo - ${translate('Settings')}`;
@@ -369,6 +386,7 @@
     await saveQueue;
     try {
       await invoke('reload_player');
+      pendingReload = false;
       status(translate('Player reloaded.'));
     } catch (error) {
       status(`${translate('Could not reload the player.')} ${String(error)}`, true);

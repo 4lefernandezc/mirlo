@@ -7,8 +7,28 @@ Windows uses WebView2; Linux uses WebKitGTK. Twenty renderer extensions add
 appearance, playback and audio controls. See [architecture](docs/architecture.md)
 and [user documentation](docs/user/settings.md).
 
-Current source and latest published version: **0.1.13** (Windows and Linux).
-Version 0.1.13 includes:
+Current source: **0.1.14** (unreleased). Latest published version: **0.1.13**
+(Windows and Linux).
+
+Version 0.1.14 fixes:
+
+- Startup restore checks the target before seeking or changing playback.
+  Trusted input, shell media actions and disabling resume cancel it. Control
+  reports and ads cannot overwrite the last resumable track.
+- Document-level media listeners follow the active video. The audio graph
+  switches sources, runs EQ filters in series and releases the silence
+  analyser on stop. SponsorBlock discards stale segment responses.
+- Refreshing configuration does not reinstall event wrappers or timers.
+- Settings report pending shortcut restarts across window lifetimes, hide
+  Windows-only integrations on Linux and enforce 1–100% volume steps.
+- Invalid configuration files are backed up before replacement. The tray,
+  connection recovery and key player controls follow the Settings language.
+- Quality and caption menus support keyboard navigation. Bulk rating actions
+  ask for confirmation and only target eligible loaded tracks.
+- Linux update prompts use GTK. Only a packaged AppImage with an existing
+  image target can self-update on Linux, after explicit confirmation.
+
+Version 0.1.13 introduced:
 
 - System-language Settings: Spanish variants → `es`, English fallback.
   Windows uses the UI language, not regional formatting; Linux uses environment
@@ -78,12 +98,17 @@ Build artifacts must stay outside OneDrive/source directories:
 ```powershell
 $env:CARGO_TARGET_DIR = "$env:TEMP\mirlo-target"
 $env:MIRLO_DEV_SRC = "$PWD\app\src-tauri"
-cargo run --manifest-path app/src-tauri/Cargo.toml
+$env:MIRLO_DATA_DIR = "$env:TEMP\mirlo-dev-profile"
+cargo build --manifest-path app/src-tauri/Cargo.toml
+& "$env:CARGO_TARGET_DIR\debug\mirlo.exe"
 ```
 
 - Use debug builds for edits, not release builds.
 - With `MIRLO_DEV_SRC`, bridge/plugin edits need a full app restart, **not**
   Reload player; the initialization script is captured at window creation.
+- After the first debug build, quit from the tray and rerun
+  `& "$env:CARGO_TARGET_DIR\debug\mirlo.exe"` directly for renderer edits.
+  Invoking Cargo again can rebuild the embedded fallback scripts.
 - `app/ui/*`, Rust and ACL changes need a debug rebuild.
 - Reload player applies extension configuration, not edited disk sources.
 - Unset `MIRLO_DEV_SRC` for embedded-source checks and release packaging.
@@ -108,15 +133,19 @@ python3 tools/tests/test_linux_packaging.py
 python3 tools/tests/appimage-candidate/test_wrapper.py
 ```
 
+The [application checks](app/README.md#checks) also cover GTK update
+confirmation and WebKitGTK offline audio under a virtual display.
+
 ## Integration constraints
 
 - Commands need registration in both the invoke handler and `build.rs`, plus
-  the correct capability. Settings locale/patch/timer commands are local-only.
+  the correct capability. Settings locale/runtime/patch/timer commands are local-only.
 - New extension code needs registration, manifest metadata, matching defaults,
   attribution where applicable and tests. Keep upstream copyright headers.
 - Build player UI through DOM APIs (Trusted Types). Do not use bare
   `yt-icon-button` elements; use the existing plain-button pattern.
-- Resolve active media with `#movie_player video` first. YouTube Music can keep
+- Use `__MIRLO_PLUGINS__.activeVideo()` and `onVideoEvent(type, handler)` for
+  active media. The latter returns a disposer. YouTube Music can keep
   preloaded videos and replace the active element during navigation.
 - Media `timeupdate` does not bubble; lyrics uses document capture listeners.
 - Navigate restored tracks through the official router, not `loadVideoById`,

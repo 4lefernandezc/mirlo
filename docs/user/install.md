@@ -108,7 +108,7 @@ the extracted folder moves or deletes the whole copy, including your session.
 
 | File | Use case |
 | --- | --- |
-| `Mirlo_<version>_amd64.AppImage` | **Recommended.** Portable single file; works with the built-in auto-updater. |
+| `Mirlo_<version>_amd64.AppImage` | **Recommended.** Portable single file. Update 0.1.13 manually. |
 | `Mirlo_<version>_amd64.deb` | Debian/Ubuntu package (updates are manual). |
 | `Mirlo_<version>_linux-sources.tar.zst` | Third-party sources, notices and rebuilding/relinking instructions; not needed to run the app. |
 
@@ -155,9 +155,13 @@ Mirlo checks for updates silently at startup (can be disabled in Settings →
 (*Check for updates…*). Installed copies download the signed installer from
 this repository's releases, verify it against the bundled public key, and
 install it only after you confirm a prompt; the app then restarts. Portable
-copies are updated by hand (see *Portable* above). On Linux the AppImage
-uses the same built-in updater; `.deb` installations are updated manually
-with the new package.
+copies are updated by hand (see *Portable* above).
+
+Linux 0.1.13 logs update results without showing a prompt. Replace that
+AppImage manually. Starting with 0.1.14, GTK dialogs show results of manual
+checks and ask before installing a newer AppImage. Closing the prompt declines
+the update. A `.deb` or an extracted copy without an AppImage target requires
+a manual update.
 
 ## Uninstall
 

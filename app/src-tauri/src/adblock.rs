@@ -30,6 +30,7 @@ pub fn set_enabled(enabled: bool) {
 }
 
 /// Conservative ad-endpoint matcher (case-insensitive substrings, v0 parity).
+#[cfg(any(target_os = "windows", test))]
 pub fn is_blocked(url: &str) -> bool {
     let url = url.to_ascii_lowercase();
     const PATTERNS: [&str; 6] = [

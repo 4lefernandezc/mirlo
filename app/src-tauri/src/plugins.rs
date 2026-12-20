@@ -217,7 +217,7 @@ pub fn manifest() -> serde_json::Value {
             "enabled": true,
             "reloadNeeded": true,
             "options": [
-                { "path": ["steps"], "type": "number", "label": "Step size (%)", "min": 0, "max": 100, "step": 1, "default": 1 },
+                { "path": ["steps"], "type": "number", "label": "Step size (%)", "min": 1, "max": 100, "step": 1, "default": 1 },
                 { "path": ["arrowsShortcut"], "type": "boolean", "label": "ArrowUp/ArrowDown shortcuts", "default": true },
                 { "path": ["globalShortcuts", "volumeUp"], "type": "string", "label": "Global volume up (accelerator, empty = off)", "default": "" },
                 { "path": ["globalShortcuts", "volumeDown"], "type": "string", "label": "Global volume down (accelerator, empty = off)", "default": "" },
@@ -263,7 +263,7 @@ pub fn manifest() -> serde_json::Value {
         {
             "id": "album-actions",
             "name": "Album actions",
-            "description": "Bulk like/dislike buttons for album and playlist pages, with a fill percentage.",
+            "description": "Confirm rating changes for loaded tracks in compatible lists.",
             "enabled": false,
         },
         {

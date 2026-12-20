@@ -2267,11 +2267,12 @@ dependencies = [
 
 [[package]]
 name = "mirlo"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "async-channel 2.5.0",
  "async-std",
  "futures",
+ "gtk",
  "mpris-server",
  "serde",
  "serde_json",

@@ -57,15 +57,6 @@ __MIRLO_PLUGINS__.register('album-actions', {
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
 }
-/* Bulk actions fire one like per row; YouTube shows the same "saved to liked
-   music" snackbar for every click. Suppress the snackbars while applying. */
-body.mirlo-bulk-action tp-yt-paper-toast,
-body.mirlo-bulk-action paper-toast,
-body.mirlo-bulk-action ytmusic-toast,
-body.mirlo-bulk-action ytmusic-notification-action-renderer,
-body.mirlo-bulk-action #toast {
-  display: none !important;
-}
 `,
   ],
 
@@ -73,7 +64,7 @@ body.mirlo-bulk-action #toast {
   changeObserver: null,
   waiting: false,
   maskSetters: null,
-  toastTimer: null,
+  resultTimer: null,
 
   // upstream templates/like-button.tsx, unlike-button.tsx,
   // dislike-button.tsx, undislike-button.tsx (render order: un-dislike,
@@ -81,22 +72,26 @@ body.mirlo-bulk-action #toast {
   BUTTON_DEFS: [
     {
       id: 'allundislike',
-      label: 'Remove dislike from all',
+      label: 'Remove dislikes from loaded tracks',
+      es: 'Quitar «No me gusta» de las pistas cargadas',
       path: 'M17,4h-1H6.57C5.5,4,4.59,4.67,4.38,5.61l-1.34,6C2.77,12.85,3.82,14,5.23,14h4.23l-1.52,4.94C7.62,19.97,8.46,21,9.62,21 c0.58,0,1.14-0.24,1.52-0.65L17,14h4V4H17z M10.4,19.67C10.21,19.88,9.92,20,9.62,20c-0.26,0-0.5-0.11-0.63-0.3 c-0.07-0.1-0.15-0.26-0.09-0.47l1.52-4.94l0.4-1.29H9.46H5.23c-0.41,0-0.8-0.17-1.03-0.46c-0.12-0.15-0.25-0.4-0.18-0.72l1.34-6 C5.46,5.35,5.97,5,6.57,5H16v8.61L10.4,19.67z M20,13h-3V5h3V13z',
     },
     {
       id: 'alldislike',
-      label: 'Dislike all',
+      label: 'Dislike loaded tracks',
+      es: 'Marcar «No me gusta» en las pistas cargadas',
       path: 'M18,4h3v10h-3V4z M5.23,14h4.23l-1.52,4.94C7.62,19.97,8.46,21,9.62,21c0.58,0,1.14-0.24,1.52-0.65L17,14V4H6.57 C5.5,4,4.59,4.67,4.38,5.61l-1.34,6C2.77,12.85,3.82,14,5.23,14z',
     },
     {
       id: 'alllike',
-      label: 'Like all',
+      label: 'Like loaded tracks',
+      es: 'Marcar «Me gusta» en las pistas cargadas',
       path: 'M3,11h3v10H3V11z M18.77,11h-4.23l1.52-4.94C16.38,5.03,15.54,4,14.38,4c-0.58,0-1.14,0.24-1.52,0.65L7,11v10h10.43 c1.06,0,1.98-0.67,2.19-1.61l1.34-6C21.23,12.15,20.18,11,18.77,11z',
     },
     {
       id: 'allunlike',
-      label: 'Remove like from all',
+      label: 'Remove likes from loaded tracks',
+      es: 'Quitar «Me gusta» de las pistas cargadas',
       path: 'M18.77,11h-4.23l1.52-4.94C16.38,5.03,15.54,4,14.38,4c-0.58,0-1.14,0.24-1.52,0.65L7,11H3v10h4h1h9.43 c1.06,0,1.98-0.67,2.19-1.61l1.34-6C21.23,12.15,20.18,11,18.77,11z M7,20H4v-8h3V20z M19.98,13.17l-1.34,6 C18.54,19.65,18.03,20,17.43,20H8v-8.61l5.6-6.06C13.79,5.12,14.08,5,14.38,5c0.26,0,0.5,0.11,0.63,0.3 c0.07,0.1,0.15,0.26,0.09,0.47l-1.52,4.94L13.18,12h1.35h4.23c0.41,0,0.8,0.17,1.03,0.46C19.92,12.61,20.05,12.86,19.98,13.17z',
     },
   ],
@@ -135,8 +130,8 @@ body.mirlo-bulk-action #toast {
     button.type = 'button';
     button.id = def.id;
     button.className = 'mirlo-bulk-button';
-    button.title = def.label;
-    button.setAttribute('aria-label', def.label);
+    button.title = __MIRLO_PLUGINS__.language === 'es' ? def.es : def.label;
+    button.setAttribute('aria-label', button.title);
     button.addEventListener('click', onClick);
 
     const icon = document.createElement('div');
@@ -171,7 +166,7 @@ body.mirlo-bulk-action #toast {
       buttonContainer.appendChild(
         this.buildButton(
           def,
-          this.loadFullList,
+          this.onBulkClick,
           (setter) => (this.maskSetters[def.id] = setter)
         )
       );
@@ -228,7 +223,8 @@ body.mirlo-bulk-action #toast {
       return;
     }
 
-    const buttonContainer = this.buildButtonContainer();
+    const buttonContainer = document.querySelector('#mirlo-album-action-buttons > div') ||
+      this.buildButtonContainer();
 
     // The like/dislike buttons change aria-pressed after an action; refresh
     // the bulk rows from that instead of rebuilding the whole menu.
@@ -301,11 +297,9 @@ body.mirlo-bulk-action #toast {
     }
   },
 
-  loadFullList(event) {
-    if (!(event.target instanceof Element)) return;
+  onBulkClick(event) {
     event.stopPropagation();
-    const button = event.target.closest('button');
-    if (button?.id) this.applyToList(button.id);
+    this.applyToList(event.currentTarget.id);
   },
 
   applyToList(id) {
@@ -315,22 +309,38 @@ body.mirlo-bulk-action #toast {
       alllike: '#button-shape-like > button[aria-pressed=false]',
       allunlike: '#button-shape-like > button[aria-pressed=true]',
     };
-    if (!selectors[id]) return;
+    const action = this.BUTTON_DEFS.find(def => def.id === id);
+    if (!action || this.resultTimer !== null) return;
     const playlist =
       document.querySelector('ytmusic-playlist-shelf-renderer') ??
       document.querySelector(':nth-last-child(1 of ytmusic-shelf-renderer)');
 
-    // One like per row means one snackbar per row; hide them for the burst.
-    document.body.classList.add('mirlo-bulk-action');
-    clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => {
-      document.body.classList.remove('mirlo-bulk-action');
-      this.toastTimer = null;
-    }, 2500);
-
-    playlist?.querySelectorAll(selectors[id]).forEach((elem) => elem.click());
-    // YouTube flips aria-pressed asynchronously; refresh once it settles.
-    setTimeout(() => this.refresh(), 300);
+    if (!playlist) return;
+    const eligible = button => !button.disabled && button.getAttribute('aria-disabled') !== 'true';
+    const tracks = Array.from(playlist.querySelectorAll(selectors[id])).filter(eligible);
+    if (!tracks.length) return;
+    const es = __MIRLO_PLUGINS__.language === 'es';
+    const question = es
+      ? `${action.es}.\n\nSe modificarán ${tracks.length} valoraciones. ¿Continuar?`
+      : `${action.label}.\n\nThis will change ${tracks.length} ratings. Continue?`;
+    if (!window.confirm(question)) return;
+    // Only click the confirmed rows, even if the list loads more in the meantime.
+    const attempted = tracks.filter(button =>
+      button.isConnected && playlist.contains(button) && eligible(button) && button.matches(selectors[id]));
+    for (const button of attempted) button.click();
+    this.resultTimer = setTimeout(() => {
+      this.resultTimer = null;
+      if (!playlist.isConnected) return;
+      this.refresh();
+      // The page reports a local UI change, not a server acknowledgement.
+      const pressed = String(id === 'alllike' || id === 'alldislike');
+      const count = attempted.filter(button =>
+        playlist.contains(button) && button.getAttribute('aria-pressed') === pressed).length;
+      const message = es
+        ? `La lista muestra ${count} de ${tracks.length} cambios.`
+        : `The list shows ${count} of ${tracks.length} changes.`;
+      document.querySelector('ytmusic-app')?.toastService?.show(message);
+    }, 1000);
   },
 
   stop() {
@@ -338,9 +348,8 @@ body.mirlo-bulk-action #toast {
     this.changeObserver?.disconnect();
     this.observer = null;
     this.changeObserver = null;
-    clearTimeout(this.toastTimer);
-    this.toastTimer = null;
-    document.body.classList.remove('mirlo-bulk-action');
+    clearTimeout(this.resultTimer);
+    this.resultTimer = null;
     for (const button of document.querySelectorAll('.mirlo-bulk-button')) {
       button.remove();
     }

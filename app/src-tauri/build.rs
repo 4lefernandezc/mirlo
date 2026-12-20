@@ -11,6 +11,7 @@ fn main() {
             "get_path",
             "get_plugin_manifest",
             "get_settings_locale",
+            "get_settings_runtime",
             "patch_settings",
             "get_sleep_timer",
             "set_sleep_timer",

@@ -49,6 +49,18 @@ fn configured(config: &Config) -> [(&'static str, &str, &'static str, bool); 5] 
     ]
 }
 
+/// Compare desired assignments to those requested at startup, independently
+/// of failed OS registrations and of unrelated extension preferences.
+pub fn active_bindings(config: &Config) -> [String; 5] {
+    configured(config).map(|(_, key, _, enabled)| {
+        if enabled {
+            key.trim().to_owned()
+        } else {
+            String::new()
+        }
+    })
+}
+
 fn parse(
     name: &'static str,
     accelerator: &str,
@@ -172,6 +184,25 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_restart_tracks_enabled_assignments_and_reverts() {
+        let base = Config::default();
+        let volume = base
+            .patched(json!({
+                "plugins": {"precise-volume": {"globalShortcuts": {"volumeUp":"Ctrl+Alt+ArrowUp"}}}
+            }))
+            .unwrap();
+        let disabled = volume
+            .patched(json!({"plugins":{"precise-volume":{"enabled":false}}}))
+            .unwrap();
+        assert_ne!(active_bindings(&volume), active_bindings(&disabled));
+        assert_eq!(active_bindings(&base), active_bindings(&disabled));
+        let next = volume.patched(json!({"notifications":false})).unwrap();
+        assert_eq!(active_bindings(&volume), active_bindings(&next));
+        let off = next.patched(json!({"hotkeys_enabled":false})).unwrap();
+        assert_ne!(active_bindings(&volume), active_bindings(&off));
+    }
 
     #[test]
     fn defaults_and_existing_partial_configs_keep_playback_shortcuts() {

@@ -204,7 +204,6 @@ __MIRLO_PLUGINS__.register('video-toggle', {
     };
 
     const player = document.querySelector('ytmusic-player');
-    const video = document.querySelector('video');
 
     const switchButtonContainer = document.createElement('div');
     switchButtonContainer.id = 'ytmd-video-toggle-switch-button-container';
@@ -260,6 +259,7 @@ __MIRLO_PLUGINS__.register('video-toggle', {
         if (songVideo) songVideo.style.display = showVideo ? 'block' : 'none';
         if (songImage) songImage.style.display = showVideo ? 'none' : 'block';
 
+        const video = __MIRLO_PLUGINS__.activeVideo();
         if (showVideo && video && !video.style.top) {
           video.style.top = `${(player.clientHeight - video.clientHeight) / 2}px`;
         }
@@ -278,6 +278,8 @@ __MIRLO_PLUGINS__.register('video-toggle', {
     };
 
     const videoStarted = () => {
+      const video = __MIRLO_PLUGINS__.activeVideo();
+      if (video) video.style.height = 'auto';
       const details = this.api?.getPlayerResponse()?.videoDetails;
       if (!details) return;
 
@@ -372,12 +374,7 @@ __MIRLO_PLUGINS__.register('video-toggle', {
       setVideoState(!config.hideVideo);
       applyShowButton();
       forcePlaybackMode();
-      // Fix black video
-      if (video) {
-        video.style.height = 'auto';
-      }
-
-      video?.addEventListener('ytmd:src-changed', videoStarted);
+      this.offVideo = __MIRLO_PLUGINS__.onVideoEvent('ytmd:src-changed', videoStarted);
 
       observeThumbnail();
       videoStarted();
@@ -407,6 +404,7 @@ __MIRLO_PLUGINS__.register('video-toggle', {
   },
 
   stop() {
+    this.offVideo?.();
     if (this.reattachObserver) {
       this.reattachObserver.disconnect();
       this.reattachObserver = null;

@@ -44,7 +44,7 @@ jobs:
         working-directory: .
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev build-essential curl wget file
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev build-essential curl wget file xvfb xauth python3-gi gir1.2-webkit2-4.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -54,8 +54,13 @@ jobs:
         run: |
           python3 tools/tests/test_linux_packaging.py
           python3 tools/tests/appimage-candidate/test_wrapper.py
+      - name: WebKitGTK equalizer output
+        working-directory: .
+        run: WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a /usr/bin/python3 -B tools/tests/test_web_audio.py
       - name: Rust tests
         run: cargo test --lib
+      - name: GTK update confirmation
+        run: timeout 120s xvfb-run -a cargo test --lib -- --ignored --exact updates::tests::gtk_update_requires_explicit_confirmation
       - name: Build
         run: cargo build --release
 

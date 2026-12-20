@@ -1,6 +1,6 @@
 [package]
 name = "mirlo"
-version = "0.1.13"
+version = "0.1.14"
 description = "A lightweight, open-source desktop client for YouTube Music"
 authors = ["Mirlo contributors"]
 edition = "2021"
@@ -61,6 +61,7 @@ mpris-server = "0.9"
 
 # Reuses Tauri's WebKitGTK dependency for main-frame load failure signals.
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
 webkit2gtk = "2"
 
 [profile.release]

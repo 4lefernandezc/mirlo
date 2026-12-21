@@ -7,8 +7,7 @@ Windows uses WebView2; Linux uses WebKitGTK. Twenty renderer extensions add
 appearance, playback and audio controls. See [architecture](docs/architecture.md)
 and [user documentation](docs/user/settings.md).
 
-Current source: **0.1.14** (unreleased). Latest published version: **0.1.13**
-(Windows and Linux).
+Current version: **0.1.14** (Windows and Linux).
 
 Version 0.1.14 additions:
 

@@ -1,8 +1,8 @@
 """Check a downloaded draft's updater manifest against its final assets and sidecar signatures."""
 import json
 from pathlib import Path
+import re
 import sys
-from urllib.parse import unquote
 
 
 def verify(folder, repository, tag):
@@ -11,18 +11,40 @@ def verify(folder, repository, tag):
     if manifest.get("version", "").removeprefix("v") != version:
         raise ValueError("Unexpected updater version")
     platforms = manifest.get("platforms", {})
+    # Tauri can link to GitHub's API instead of the named download. Resolve
+    # numeric IDs against the exact files in this release, never by ID alone.
+    metadata = folder / "release-assets.json"
+    assets = {}
+    if metadata.is_file():
+        entries = json.loads(metadata.read_text(encoding="utf-8-sig"))["assets"]
+        assets = {entry["name"]: entry for entry in entries}
     targets = {
         "windows-x86_64": f"Mirlo_{version}_x64-setup.exe",
         "linux-x86_64": f"Mirlo_{version}_amd64.AppImage",
     }
+    for alias, suffix in {
+        "windows-x86_64-nsis": "x64-setup.exe",
+        "windows-x86_64-msi": "x64_en-US.msi",
+        "linux-x86_64-appimage": "amd64.AppImage",
+        "linux-x86_64-deb": "amd64.deb",
+    }.items():
+        if alias in platforms:
+            targets[alias] = f"Mirlo_{version}_{suffix}"
     for platform, filename in targets.items():
         item = platforms.get(platform, {})
         url = f"https://github.com/{repository}/releases/download/{tag}/{filename}"
-        if unquote(item.get("url", "")) != url:
+        entry = assets.get(filename, {})
+        api_url = entry.get("apiUrl", "")
+        allowed = {url}
+        if re.fullmatch(rf"https://api\.github\.com/repos/{re.escape(repository)}/releases/assets/[0-9]+", api_url):
+            allowed.add(api_url)
+        if item.get("url") not in allowed:
             raise ValueError(f"Missing or unexpected download URL for {platform}")
         bundle = folder / filename
         if not bundle.is_file() or not bundle.stat().st_size:
             raise ValueError(f"Missing or empty {filename}")
+        if metadata.is_file() and (entry.get("state") != "uploaded" or entry.get("size") != bundle.stat().st_size):
+            raise ValueError(f"Missing or incomplete upload for {filename}")
         signature = (folder / (filename + ".sig")).read_text(encoding="utf-8").strip()
         if not signature or signature != item.get("signature", "").strip():
             raise ValueError(f"Signature mismatch for {platform}")

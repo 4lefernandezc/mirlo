@@ -37,7 +37,7 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Mirlo v__VERSION__"
           releaseBody: |
-            See [CHANGELOG.md](https://github.com/4lefernandezc/mirlo/blob/main/CHANGELOG.md) for the full list of changes.
+            See [CHANGELOG.md](https://github.com/4lefernandezc/mirlo/blob/${{ github.ref_name }}/CHANGELOG.md) for the full list of changes.
 
             Windows: the `-setup.exe` (NSIS) is the recommended per-user installer; the `.msi` is intended for managed deployments (per-machine, administrator required). Both are signed for the built-in auto-updater.
 
@@ -142,6 +142,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p assets
+          gh release view "$GITHUB_REF_NAME" --json assets > assets/release-assets.json
           gh release download "$GITHUB_REF_NAME" --pattern "Mirlo_*" --pattern "latest.json" --dir assets
           python3 -B tools/verify-updater.py assets "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
           cd assets

@@ -31,6 +31,35 @@ class UpdaterManifest(unittest.TestCase):
     def test_both_targets(self):
         self.check()
 
+    def test_api_urls_must_resolve_to_the_matching_uploaded_bundle(self):
+        assets = []
+        for i, item in enumerate(self.manifest["platforms"].values(), 100):
+            name = item["url"].rsplit("/", 1)[1]
+            item["url"] = f"https://api.github.com/repos/example/repo/releases/assets/{i}"
+            assets.append({"name": name, "apiUrl": item["url"], "size": 7, "state": "uploaded"})
+        with self.assertRaises(ValueError):
+            self.check()
+        metadata = self.folder / "release-assets.json"
+        metadata.write_text(json.dumps({"assets": assets}), encoding="utf-8")
+        self.check()
+        platforms = self.manifest["platforms"]
+        platforms["linux-x86_64-appimage"] = dict(platforms["linux-x86_64"])
+        self.check()
+        platforms["linux-x86_64-appimage"]["url"] = assets[0]["apiUrl"]
+        with self.assertRaises(ValueError):
+            self.check()
+        del platforms["linux-x86_64-appimage"]
+        platforms["linux-x86_64"]["url"] = assets[0]["apiUrl"]
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_incomplete_upload(self):
+        entries = [{"name": item["url"].rsplit("/", 1)[1], "size": 8, "state": "uploaded"}
+                   for item in self.manifest["platforms"].values()]
+        (self.folder / "release-assets.json").write_text(json.dumps({"assets": entries}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.check()
+
     def test_missing_platform(self):
         del self.manifest["platforms"]["windows-x86_64"]
         with self.assertRaises(ValueError):

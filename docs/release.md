@@ -15,7 +15,9 @@ Packaging uses release builds with `MIRLO_DEV_SRC` unset.
 Before generating checksums, the workflow downloads the draft's `latest.json`
 and `Mirlo_*` assets. `tools/verify-updater.py` checks the tag version,
 Windows x64 NSIS and Linux x64 AppImage URLs, nonempty bundles and matching
-`.sig` text for both entries. This checks consistency with the draft files.
+`.sig` text for both entries and their installer-specific variants when present.
+It uses `gh release view --json assets` to match API download IDs, uploaded
+file names and sizes against this draft.
 The updater separately verifies each downloaded bundle using its public key.
 
 ## Signing

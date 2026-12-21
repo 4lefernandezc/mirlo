@@ -4,7 +4,9 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
-### 0.1.14 — Added
+## [0.1.14] - 2026-12-21
+
+### Added
 
 - Tray playback controls, optional track titles and timer status with cancellation.
   Restore the previous play state, always restore paused or skip restoration.
@@ -30,7 +32,7 @@ Implemented changes by version. `[Unreleased]` is not included in published down
   final Windows and Linux updater entries. The Windows memory tool supports
   multiple timed samples of the same process tree.
 
-### 0.1.14 — Fixed
+### Fixed
 
 - Restoring a session stops on input, media controls or disabling resume.
   A late router response cannot seek or pause an unrelated song. Timer

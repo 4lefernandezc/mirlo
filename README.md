@@ -7,13 +7,11 @@ WebView2 on Windows and WebKitGTK on Linux. The application has no Node.js
 runtime. Windows uses the installed WebView2 runtime; the Linux AppImage
 includes WebKitGTK and its multimedia dependencies.
 
-**Latest release: 0.1.13 (Windows and Linux).** Includes localized, searchable Settings,
-the shortcut editor and sleep timer. See the [changelog](CHANGELOG.md).
-
-**Source: 0.1.14 (unreleased).** Adds tray playback controls, recovery without
+**Version 0.1.14 (Windows and Linux).** Adds tray playback controls, recovery without
 extensions, discreet sessions, local diagnostics, recordable shortcuts,
-adjustable lyrics and a five-band equalizer with profiles. Linux users on
-0.1.13 need to update manually to a build containing the GTK prompt.
+adjustable lyrics and a five-band equalizer with profiles. See the
+[changelog](CHANGELOG.md). Linux users on 0.1.13 need to update manually
+to get the GTK update prompt.
 
 ## Install
 

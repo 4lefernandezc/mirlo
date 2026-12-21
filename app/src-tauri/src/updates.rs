@@ -9,8 +9,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::data_root;
 use crate::logging::{log_error, log_info};
+use crate::{data_root, locale};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -31,18 +31,32 @@ fn can_replace_appimage(
         && image.is_some_and(|path| std::path::Path::new(path).is_file())
 }
 
-fn manual_instructions(_app: &AppHandle) -> Option<&'static str> {
+fn dialog_title() -> &'static str {
+    if locale::settings_language() == "es" {
+        "Actualización de Mirlo"
+    } else {
+        "Mirlo update"
+    }
+}
+
+fn manual_instructions(_app: &AppHandle, es: bool) -> Option<&'static str> {
     if data_root::is_portable() {
-        return Some(
-            "Download the new portable ZIP and replace the program files. Keep your data folder.",
-        );
+        return Some(if es {
+            "Descarga el ZIP portátil y sustituye los archivos del programa. Conserva la carpeta de datos."
+        } else {
+            "Download the new portable ZIP and replace the program files. Keep your data folder."
+        });
     }
     #[cfg(target_os = "linux")]
     if !can_replace_appimage(
         tauri::utils::platform::bundle_type(),
         _app.env().appimage.as_deref(),
     ) {
-        return Some("Update this installation manually using the matching Linux package.");
+        return Some(if es {
+            "Actualiza esta instalación manualmente con el paquete de Linux correspondiente."
+        } else {
+            "Update this installation manually using the matching Linux package."
+        });
     }
     None
 }
@@ -68,77 +82,114 @@ async fn check(app: AppHandle, interactive: bool) {
     }
     if let Err(err) = run(&app, interactive).await {
         log_error!("update check failed: {err}");
-        if interactive {
-            prompt(
-                &app,
-                &format!("Could not check for updates:\n\n{err}"),
-                false,
-            )
-            .await;
+        if let Some(message) = check_notice(
+            interactive,
+            locale::settings_language() == "es",
+            Err(&err.to_string()),
+        ) {
+            prompt(&app, &message, false).await;
         }
     }
     CHECKING.store(false, Ordering::Release);
+}
+
+// At startup only announce an available version. A manual check always
+// shows the outcome, including a network failure.
+fn check_notice(interactive: bool, es: bool, status: Result<&str, &str>) -> Option<String> {
+    if !interactive {
+        return None;
+    }
+    Some(match (status, es) {
+        (Ok(current), true) => format!("Mirlo {current} es la versión más reciente."),
+        (Ok(current), false) => format!("Mirlo {current} is the latest version."),
+        (Err(error), true) => format!("No se pudieron buscar actualizaciones.\n\n{error}"),
+        (Err(error), false) => format!("Could not check for updates.\n\n{error}"),
+    })
+}
+
+async fn install_if_confirmed<T, E>(
+    confirmed: bool,
+    download: impl std::future::Future<Output = Result<T, E>>,
+    save: impl FnOnce(),
+    install: impl FnOnce(T) -> Result<(), E>,
+    restart: impl FnOnce(),
+) -> Result<(), E> {
+    if confirmed {
+        // download() verifies the signature. A Windows installer can exit
+        // the process from install(), so flush state before the handoff.
+        let bytes = download.await?;
+        save();
+        install(bytes)?;
+        restart();
+    }
+    Ok(())
 }
 
 async fn run(
     app: &AppHandle,
     interactive: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let current = app.package_info().version.clone();
+    let es = locale::settings_language() == "es";
+    let current = app.package_info().version.to_string();
     let Some(update) = app.updater()?.check().await? else {
         log_info!("update check: {current} is up to date");
-        if interactive {
-            prompt(
-                app,
-                &format!("Mirlo {current} is the latest version."),
-                false,
-            )
-            .await;
+        if let Some(message) = check_notice(interactive, es, Ok(&current)) {
+            prompt(app, &message, false).await;
         }
         return Ok(());
     };
 
     log_info!("update available: {} (current {current})", update.version);
-    if let Some(instructions) = manual_instructions(app) {
-        prompt(
-            app,
-            &format!(
-                "Mirlo {} is available (you have {current}).\n\n{instructions}\n{RELEASES_URL}",
-                update.version
-            ),
-            false,
+    let available = if es {
+        format!(
+            "Mirlo {} está disponible (versión actual {current}).",
+            update.version
         )
-        .await;
-        return Ok(());
-    }
-    let question = format!(
-        "Mirlo {} is available (you have {current}).\n\nDownload and install it now? The app will restart.",
-        update.version
-    );
-    if !prompt(app, &question, true).await {
-        return Ok(());
-    }
-
-    // download() verifies the signature. A Windows installer can exit the
-    // process from install(), so flush the final state before the handoff.
-    let install = async {
-        let bytes = update.download(|_, _| {}, || {}).await?;
-        crate::save_playback(&app.state::<crate::AppState>());
-        crate::window_state::persist();
-        update.install(bytes)
+    } else {
+        format!(
+            "Mirlo {} is available (you have {current}).",
+            update.version
+        )
     };
-    if let Err(err) = install.await {
-        log_error!("update installation failed: {err}");
+    if let Some(instructions) = manual_instructions(app, es) {
         prompt(
             app,
-            &format!("Could not install the update.\n\n{err}"),
+            &format!("{available}\n\n{instructions}\n{RELEASES_URL}"),
             false,
         )
         .await;
         return Ok(());
     }
-    log_info!("update {} installed; restarting", update.version);
-    app.restart();
+    let question = if es {
+        "¿Quieres descargar e instalar la actualización ahora? Mirlo se reiniciará."
+    } else {
+        "Download and install it now? The app will restart."
+    };
+    let confirmed = prompt(app, &format!("{available}\n\n{question}"), true).await;
+    let result = install_if_confirmed(
+        confirmed,
+        update.download(|_, _| {}, || {}),
+        || {
+            crate::save_playback(&app.state::<crate::AppState>());
+            crate::window_state::persist();
+        },
+        |bytes| update.install(bytes),
+        || {
+            log_info!("update {} installed; restarting", update.version);
+            app.restart();
+        },
+    )
+    .await;
+    if let Err(err) = result {
+        log_error!("update installation failed: {err}");
+        let message = if es {
+            "No se pudo instalar la actualización."
+        } else {
+            "Could not install the update."
+        };
+        prompt(app, &format!("{message}\n\n{err}"), false).await;
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -147,9 +198,9 @@ async fn prompt(app: &AppHandle, text: &str, confirm: bool) -> bool {
         .get_webview_window(crate::MAIN_WINDOW)
         .and_then(|window| window.hwnd().ok());
     if confirm {
-        return crate::dialog::confirm(hwnd, text, "Mirlo update");
+        return crate::dialog::confirm(hwnd, text, dialog_title());
     }
-    crate::dialog::info(hwnd, text, "Mirlo update");
+    crate::dialog::info(hwnd, text, dialog_title());
     false
 }
 
@@ -170,7 +221,7 @@ async fn show_dialog(text: &str, confirm: bool) -> bool {
         buttons,
         text,
     );
-    dialog.set_title("Mirlo update");
+    dialog.set_title(dialog_title());
     if confirm {
         dialog.set_default_response(ResponseType::No);
     }
@@ -198,7 +249,59 @@ async fn prompt(app: &AppHandle, text: &str, confirm: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::can_replace_appimage;
+    use super::{can_replace_appimage, check_notice, install_if_confirmed};
+
+    #[test]
+    fn current_version_and_check_errors_are_shown_only_on_request() {
+        for status in [Ok("1.0"), Err("offline")] {
+            assert_eq!(check_notice(false, true, status), None);
+            for spanish in [true, false] {
+                let text = check_notice(true, spanish, status).unwrap();
+                assert!(text.contains(status.unwrap_or_else(|e| e)));
+                assert_eq!(
+                    text.contains("versión") || text.contains("actualizaciones"),
+                    spanish
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn confirmation_download_and_install_gate_state_saving_and_restart() {
+        use std::cell::RefCell;
+        for (confirmed, fail, expected) in [
+            (false, "", ""),
+            (true, "download", "download"),
+            (true, "install", "download,save,install"),
+            (true, "", "download,save,install,restart"),
+        ] {
+            let steps = RefCell::new(Vec::new());
+            let result = tauri::async_runtime::block_on(install_if_confirmed(
+                confirmed,
+                async {
+                    steps.borrow_mut().push("download");
+                    if fail == "download" {
+                        Err(fail)
+                    } else {
+                        Ok(42)
+                    }
+                },
+                || steps.borrow_mut().push("save"),
+                |bytes| {
+                    assert_eq!(bytes, 42);
+                    steps.borrow_mut().push("install");
+                    if fail == "install" {
+                        Err(fail)
+                    } else {
+                        Ok(())
+                    }
+                },
+                || steps.borrow_mut().push("restart"),
+            ));
+            assert_eq!(result.is_ok(), fail.is_empty());
+            assert_eq!(steps.into_inner().join(","), expected);
+        }
+    }
     use tauri::utils::config::BundleType;
 
     #[cfg(target_os = "linux")]

@@ -145,7 +145,8 @@ pub fn check_changes(app: &AppHandle, current: &Config, next: &Config) -> Result
     Ok(())
 }
 
-pub fn register(app: &AppHandle, config: &Config) {
+pub fn register(app: &AppHandle, config: &Config) -> Vec<&'static str> {
+    let mut failed = vec![];
     for (name, accelerator, js, enabled) in configured(config) {
         if !enabled {
             continue;
@@ -157,12 +158,19 @@ pub fn register(app: &AppHandle, config: &Config) {
                         table.push(binding);
                     }
                 }
-                Err(err) => log_error!("could not register shortcut {name}: {err}"),
+                Err(err) => {
+                    failed.push(name);
+                    log_error!("could not register shortcut {name}: {err}");
+                }
             },
             Ok(None) => {}
-            Err(err) => log_error!("invalid shortcut for {name}: {err}"),
+            Err(err) => {
+                failed.push(name);
+                log_error!("invalid shortcut for {name}: {err}");
+            }
         }
     }
+    failed
 }
 
 pub fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
@@ -247,7 +255,10 @@ mod tests {
     #[test]
     fn invalid_accelerators_are_rejected_without_mutating_config() {
         let original = Config::default();
-        for accelerator in ["Ctrl+", "Alt+UnknownKey", "Ctrl+K+L", &"X".repeat(129)] {
+        assert!(original
+            .patched(json!({"media_shortcuts": {"next":"X".repeat(129)}}))
+            .is_err());
+        for accelerator in ["Ctrl+", "Alt+UnknownKey", "Ctrl+K+L"] {
             let config = original
                 .patched(json!({"media_shortcuts": {"next": accelerator}}))
                 .unwrap();
@@ -292,7 +303,7 @@ mod tests {
             }))
             .unwrap();
         let next = config
-            .patched(json!({"plugins": {"precise-volume": {"savedVolume": 42}}}))
+            .player_patch("precise-volume", json!({"savedVolume":42}))
             .unwrap();
         assert_eq!(configured(&config), configured(&next));
     }
@@ -300,11 +311,10 @@ mod tests {
     #[test]
     fn non_string_volume_bindings_are_not_silently_disabled() {
         for value in [json!(false), json!({"volumeUp": 123})] {
-            let config = Config::default()
-                .patched(json!({
-                    "plugins": {"precise-volume": {"globalShortcuts": value}}
-                }))
-                .unwrap();
+            let invalid = json!({"plugins":{"precise-volume":{"globalShortcuts":value}}});
+            assert!(Config::default().patched(invalid.clone()).is_err());
+            // Previously saved files must still fail shortcut validation.
+            let config: Config = serde_json::from_value(invalid).unwrap();
             assert_eq!(bindings(&config).err().unwrap()["kind"], "invalid-shortcut");
         }
     }

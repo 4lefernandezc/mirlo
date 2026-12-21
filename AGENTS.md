@@ -10,6 +10,24 @@ and [user documentation](docs/user/settings.md).
 Current source: **0.1.14** (unreleased). Latest published version: **0.1.13**
 (Windows and Linux).
 
+Version 0.1.14 additions:
+
+- Tray media controls, optional title and timer cancellation. Restoration can
+  be off, paused or preserve the saved state. Automatic pause has independent
+  startup and between-track choices. Timers accept 1–1440 minutes, a ten-minute
+  extension and an optional 30-second fade on the shared audio input.
+- Live five-band EQ, preamp, bypass and 16 local profiles. Lyrics support
+  on-demand queries, 12–36 px text and local 250 ms adjustments per song.
+- Settings supports key capture, individual defaults, restart after saving,
+  language selection, inactivity behavior, extension reset and local diagnostics.
+- Session-only discreet mode suppresses Discord, notifications, LRCLib,
+  SponsorBlock and resume writes. The official service manages its own history.
+  Recovery via `--safe-mode`, tray or Settings skips all extension code and CSS.
+- The player uses `get_player_config` and narrow validated writes. General
+  settings, key bindings, profile names, reload and restart stay local.
+  AppImage sandbox fallback has visible warnings. Release checks compare both
+  updater entries to the final draft files and signature sidecars.
+
 Version 0.1.14 fixes:
 
 - Startup restore checks the target before seeking or changing playback.
@@ -43,8 +61,7 @@ Version 0.1.13 introduced:
   bindings; empty strings disable actions. Syntax, duplicate aliases and OS
   availability are checked on changed shortcut saves. Running bindings are
   retained until app restart. Volume shortcuts remain in precise-volume config.
-  Playback bindings are editable only through local Settings patches; player
-  full-config writes preserve them.
+  Playback bindings are editable only through local Settings patches.
 - Renderer extension writes merge field patches; automatic volume persistence
   saves only `savedVolume`, preserving shortcut edits.
 
@@ -78,6 +95,8 @@ app/ui/                      Embedded Settings and recovery pages
 app/src-tauri/src/lib.rs      Shell, commands, tray, windows and hotkeys
 app/src-tauri/src/bridge.js   Player bridge and extension host
 app/src-tauri/src/config.rs   Configuration defaults, patches and persistence
+app/src-tauri/src/preferences.rs  Extension field validation
+app/src-tauri/src/session.rs  Session modes, diagnostics, tray and lyric timing
 app/src-tauri/src/plugins.rs  Extension registry and Settings manifest
 app/src-tauri/src/hotkeys.rs  Playback/volume bindings and availability checks
 app/src-tauri/plugins/        Twenty renderer extensions
@@ -124,6 +143,7 @@ cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
 cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path app/src-tauri/Cargo.toml --lib
 node --test tools/tests/*.test.mjs
+./tools/tests/measure-memory.test.ps1
 ```
 
 Linux packaging:
@@ -131,10 +151,11 @@ Linux packaging:
 ```sh
 python3 tools/tests/test_linux_packaging.py
 python3 tools/tests/appimage-candidate/test_wrapper.py
+python3 -B tools/tests/test_updater_manifest.py
 ```
 
 The [application checks](app/README.md#checks) also cover GTK update
-confirmation and WebKitGTK offline audio under a virtual display.
+confirmation and WebKitGTK audio, Settings and renderer tests under a virtual display.
 
 ## Integration constraints
 

@@ -3,20 +3,27 @@
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
   const el = (id) => document.getElementById(id);
   const categories = ['General', 'Playback', 'Sound', 'Appearance', 'Integrations'];
-  const pluginCategories = {
-    'blur-nav-bar': 'Appearance', 'compact-sidebar': 'Appearance', 'album-color-theme': 'Appearance',
-    'video-toggle': 'Playback', 'unobtrusive-player': 'Appearance', 'disable-autoplay': 'Playback',
-    'exponential-volume': 'Sound', 'playback-speed': 'Playback', 'skip-silences': 'Sound',
-    'equalizer': 'Sound', 'precise-volume': 'Sound', 'skip-disliked-songs': 'Playback',
-    'captions-selector': 'Playback', 'quality-changer': 'Playback', 'navigation': 'Appearance',
-    'sponsorblock': 'Integrations', 'album-actions': 'Playback', 'synced-lyrics': 'Playback',
-    'user-theme': 'Appearance', 'settings-button': 'Appearance',
-  };
+  let controls;
+  let refreshGroup;
+  let lastSaveFailed = false;
+  async function refreshRuntime() {
+    runtime = await invoke('get_settings_runtime');
+    pendingReload = runtime.reloadPending ?? pendingReload;
+    for (const key of ['safeMode', 'discreet']) {
+      if (el(key) && !el(key).disabled) el(key).checked = !!runtime[key];
+    }
+  }
+  function addRow(element, category, enabled, panel = false) {
+    const group = groups.get(category);
+    (panel ? group.plugins : group.general).appendChild(element);
+    rows.push({element, category, enabled, text: normalized(element.textContent)});
+  }
   const generalFields = [
     ['hotkeys_enabled', 'Global media hotkeys', 'General', 'restart'],
     ['update_check', 'Check for updates on startup', 'General', 'now', 'Updates install only after you confirm.'],
     ['adblock', 'Ad blocking', 'Playback', 'now'],
-    ['resume_playback', 'Resume playback where you left off', 'Playback', 'now', 'Restores your last track and position when Mirlo starts.'],
+    ['tray_title', 'Show the track title in the tray menu', 'Appearance', 'now'],
+    ['keep_active', 'Keep playing during inactivity', 'Playback', 'now', 'Refreshes the player activity indicator every 15 minutes.'],
     ['minimize_to_tray', 'Hide to the tray when minimized', 'Appearance', 'now'],
     ['close_to_tray', 'Hide to the tray when closed', 'Appearance', 'now', 'Use Quit in the tray menu to exit Mirlo.'],
     ['notifications', 'Track-change notifications', 'Integrations', 'now', 'Only when Mirlo is not the foreground window.'],
@@ -44,6 +51,8 @@
       pendingReload ? translate('Reload required') : '';
     el('status').textContent = [text, reminder].filter(Boolean).join(' · ');
     el('status').dataset.error = String(error);
+    el('restart').hidden = !runtime?.restartPending;
+    el('restart').disabled = lastSaveFailed;
   };
   const getPath = (object, path) => path.reduce((value, key) => value?.[key], object);
   const setPath = (object, path, value) => {
@@ -81,25 +90,28 @@
     el('empty').hidden = visible > 0;
   }
 
-  function save(patch, apply) {
+  function save(input, apply, resetId) {
     const task = saveQueue.then(async () => {
       status(translate('Saving…'));
       try {
-        fullConfig = await invoke('patch_settings', { patch });
+        const patch = typeof input === 'function' ? input() : input;
+        fullConfig = resetId ? await invoke('reset_plugin', { pluginId: resetId }) : await invoke('patch_settings', { patch });
+        lastSaveFailed = false;
         if (apply === 'reload') pendingReload = true;
         // The native assignments survive a player reload and closing Settings.
         // A runtime query failure must never roll back an already saved field.
-        if (apply === 'restart' || patch.plugins?.['precise-volume']?.enabled !== undefined) {
+        if (resetId || apply === 'restart' || patch.plugins?.['precise-volume']?.enabled !== undefined) {
           try {
-            runtime = await invoke('get_settings_runtime');
+            await refreshRuntime();
           } catch (_) {
             runtime.restartPending = true;
           }
         }
-        status(translate(apply === 'now' && !runtime.restartPending && !pendingReload ?
+        status(translate((apply === 'now' || apply === 'live') && !runtime.restartPending && !pendingReload ?
           'Saved. Applies immediately.' : 'Saved.'));
         filter();
       } catch (error) {
+        lastSaveFailed = true;
         status(`${translate('Could not save. Your previous settings are unchanged.')} ${saveError(error)}`, true);
         throw error;
       }
@@ -113,6 +125,7 @@
       if (control.type === 'checkbox') control.checked = !!read();
       else control.value = read() ?? '';
     };
+    refreshGroup?.push(refresh);
     refresh();
     control.addEventListener('change', async () => {
       if (!control.checkValidity()) {
@@ -170,17 +183,17 @@
       input.maxLength = 128;
       input.spellcheck = false;
       input.autocomplete = 'off';
-      bind(input, () => fullConfig.media_shortcuts?.[key] ?? fallback,
-        (value) => ({ media_shortcuts: { [key]: value.trim() } }), 'restart');
+      const read = () => fullConfig.media_shortcuts?.[key] ?? fallback;
+      const patch = value => ({ media_shortcuts: { [key]: value.trim() } });
+      bind(input, read, patch, 'restart');
       label.appendChild(input);
-      options.appendChild(label);
+      options.appendChild(controls.shortcut(label,input,key,fallback,read,patch));
     }
     article.appendChild(options);
     article.appendChild(node('small', translate('Availability is checked when saving. Another app may claim the combination later. Global app shortcuts on Linux require X11.')));
     groups.get('General').plugins.appendChild(article);
     rows.push({ element: article, category: 'General',
-      text: normalized(['Playback shortcuts', 'Play / pause', 'Next track', 'Previous track']
-        .map(translate).join(' ')), enabled: () => !!fullConfig.hotkeys_enabled });
+      text: normalized(article.textContent), enabled: () => !!fullConfig.hotkeys_enabled });
   }
 
   function renderOption(plugin, option) {
@@ -209,20 +222,27 @@
         control.placeholder = 'Ctrl+Alt+ArrowUp';
       }
     }
-    const apply = option.path[0] === 'globalShortcuts' ? 'restart' : 'reload';
-    bind(control, () => getPath(fullConfig.plugins[plugin.id], option.path) ?? option.default, (value) => {
-      const patch = { plugins: { [plugin.id]: {} } };
-      setPath(patch.plugins[plugin.id], option.path, value);
-      return patch;
-    }, apply);
+    const apply = option.apply || 'reload';
+    const read = () => getPath(fullConfig.plugins[plugin.id], option.path) ?? option.default;
+    const patch = (value) => {
+      const result = { plugins: { [plugin.id]: {} } };
+      setPath(result.plugins[plugin.id], option.path, value);
+      return result;
+    };
+    bind(control, read, patch, apply);
     if (option.type === 'boolean') label.append(control, node('span', translate(option.label)));
     else label.append(node('span', translate(option.label)), control);
-    if (apply === 'restart') label.appendChild(node('small', translate('Restart required for global shortcuts')));
+    if (apply === 'restart') {
+      label.appendChild(node('small', translate('Restart required for global shortcuts')));
+      return controls.shortcut(label,control,option.path[1],option.default,read,patch);
+    }
     return label;
   }
 
   function renderPlugin(plugin) {
-    const category = pluginCategories[plugin.id] || 'General';
+    const category = plugin.category;
+    const refreshers = [];
+    refreshGroup = refreshers;
     const article = node('article', undefined, 'plugin');
     article.dataset.plugin = plugin.id;
     const head = node('div', undefined, 'head');
@@ -234,16 +254,34 @@
       bind(toggle, enabled, (value) => ({ plugins: { [plugin.id]: { enabled: value } } }), 'reload');
       head.appendChild(toggle);
     }
-    head.append(node('strong', translate(plugin.name)), node('span', translate('Reload required'), 'badge'));
+    head.appendChild(node('strong', translate(plugin.name)));
+    if (plugin.reloadNeeded) {
+      const label = plugin.id === 'equalizer' ? 'Reload to enable or disable' : 'Reload required';
+      head.appendChild(node('span', translate(label), 'badge'));
+    }
+    controls.reset(plugin,head,() => refreshers.forEach(fn => fn()));
     article.appendChild(head);
     if (plugin.description) article.appendChild(node('p', translate(plugin.description), 'desc'));
     const options = node('div', undefined, 'options');
-    for (const option of plugin.options || []) options.appendChild(renderOption(plugin, option));
+    if (plugin.id === 'disable-autoplay') {
+      options.appendChild(controls.select('autopause-mode','Pause automatically',[
+        ['first','On first load only'], ['later','Between tracks only'], ['both','On first load and between tracks'],
+      ], () => {
+        const value = fullConfig.plugins[plugin.id];
+        return value?.applyOnce ? 'first' : value?.pauseOnStart === false ? 'later' : 'both';
+      },mode=>({plugins:{[plugin.id]:{applyOnce:mode === 'first',pauseOnStart:mode !== 'later'}}}),'reload'));
+    } else {
+      for (const option of plugin.options || []) options.appendChild(renderOption(plugin, option));
+    }
     article.appendChild(options);
+    if (plugin.id === 'equalizer') window.renderMirloEqualizer({
+      article, node, t:translate, config:()=>fullConfig, save, status, onRefresh:fn=>refreshers.push(fn),
+    });
+    refreshGroup = null;
     groups.get(category).plugins.appendChild(article);
     rows.push({ element: article, category, enabled,
-      text: normalized([plugin.id, translate(plugin.name), translate(plugin.description || ''),
-        ...(plugin.options || []).map((option) => translate(option.label))].join(' ')) });
+      text: normalized([plugin.id, article.textContent,
+        ...(plugin.options || []).map(option => translate(option.label))].join(' ')) });
   }
 
   function renderCountdown() {
@@ -257,10 +295,15 @@
     el('timer-countdown').textContent = text;
     el('timer-start').disabled = timerBusy;
     el('timer-cancel').disabled = timerBusy || timerState.mode === 'off';
+    el('timer-extend').disabled = timerBusy || timerState.mode !== 'minutes' || timerState.endsAt - Date.now() > 1430 * 60000;
+    el('timer-extend').hidden = timerState.mode !== 'minutes';
   }
 
   function acceptTimer(snapshot) {
     if (snapshot.id < timerState.id) return;
+    if (snapshot.id !== timerState.id && ['minutes', 'track'].includes(snapshot.mode)) {
+      el('timer-fade').checked = !!snapshot.fade;
+    }
     timerState = snapshot;
     renderCountdown();
     filter();
@@ -285,8 +328,9 @@
     timerBusy = true;
     renderCountdown();
     try {
-      acceptTimer(await invoke('set_sleep_timer', { preset }));
-      status(translate(preset === 'off' ? 'Timer canceled.' : 'Timer started.'));
+      acceptTimer(await invoke('set_sleep_timer', { preset, fade:el('timer-fade').checked }));
+      status(translate(preset === 'off' ? 'Timer canceled.' :
+        preset === 'extend' ? 'Added 10 minutes.' : 'Timer started.'));
     } catch (error) {
       status(`${translate('Could not set the timer.')} ${translate(String(error))}`, true);
     } finally {
@@ -304,7 +348,7 @@
     const label = node('label', translate('Duration'), 'field');
     const select = node('select');
     select.id = 'timer-preset';
-    for (const [value, text] of [['15', '15 minutes'], ['30', '30 minutes'], ['60', '60 minutes'], ['track', 'At the end of this track']]) {
+    for (const [value, text] of [['15', '15 minutes'], ['30', '30 minutes'], ['60', '60 minutes'], ['custom', 'Custom duration'], ['track', 'At the end of this track']]) {
       const choice = node('option', translate(text));
       choice.value = value;
       select.appendChild(choice);
@@ -313,7 +357,29 @@
     label.appendChild(select);
     const start = node('button', translate('Start timer'));
     start.id = 'timer-start';
-    start.addEventListener('click', () => setTimer(select.value));
+    const customLabel = node('label',translate('Minutes (1–1440)'), 'field');
+    const custom = node('input');
+    Object.assign(custom, { id:'timer-custom',type:'number',min:1,max:1440,step:1,required:true,value:'45' });
+    customLabel.appendChild(custom);
+    customLabel.hidden = true;
+    select.addEventListener('change', () => { customLabel.hidden = select.value !== 'custom'; });
+    start.addEventListener('click', () => {
+      if (select.value !== 'custom') return setTimer(select.value);
+      const n = Number(custom.value);
+      if (!Number.isInteger(n) || n < 1 || n > 1440) {
+        status(translate('Enter a whole number from 1 to 1440.'),true);
+        return;
+      }
+      return setTimer(String(n));
+    });
+    const extend = node('button',translate('Add 10 min'));
+    extend.id = 'timer-extend';
+    extend.addEventListener('click', () => setTimer('extend'));
+    const fade = node('input');
+    fade.id = 'timer-fade';
+    fade.type = 'checkbox';
+    const fadeLabel = node('label',undefined,'field inline fade');
+    fadeLabel.append(fade,node('span',translate('Fade out during the last 30 seconds')));
     const cancel = node('button', translate('Cancel timer'));
     cancel.id = 'timer-cancel';
     cancel.addEventListener('click', () => setTimer('off'));
@@ -321,11 +387,11 @@
     countdown.id = 'timer-countdown';
     countdown.setAttribute('role', 'timer');
     countdown.setAttribute('aria-live', 'off');
-    actions.append(label, start, cancel);
-    article.append(actions, countdown,
+    actions.append(label, customLabel, start, extend, cancel);
+    article.append(actions, fadeLabel, countdown,
       node('small', translate('Changing tracks cancels the end-of-track timer. System sleep counts toward timed pauses.')));
     groups.get('Playback').plugins.appendChild(article);
-    rows.push({ element: article, category: 'Playback', text: normalized(translate('Sleep timer')),
+    rows.push({ element: article, category: 'Playback', text: normalized(article.textContent),
       enabled: () => timerState.mode !== 'off' });
     renderCountdown();
   }
@@ -337,6 +403,7 @@
         invoke('get_settings_runtime'),
       ]);
       runtime = platform;
+      pendingReload = !!runtime.reloadPending;
       document.documentElement.lang = language === 'es' ? 'es' : 'en';
       translate = (text) => language === 'es' ? (window.__MIRLO_SETTINGS_ES__[text] ?? text) : text;
       document.title = `Mirlo - ${translate('Settings')}`;
@@ -362,9 +429,15 @@
         el('groups').appendChild(section);
         groups.set(category, { section, general, plugins });
       }
+      controls = window.createMirloControls({
+        node, t:translate, config:()=>fullConfig, runtime:()=>runtime, save, bind, invoke, status,
+        row:addRow, refreshRuntime,
+      });
+      controls.general();
       renderTimer();
       renderGeneral();
       renderMediaShortcuts();
+      controls.diagnostics();
       for (const plugin of manifest) renderPlugin(plugin);
       for (const id of ['search', 'category', 'enabled-only', 'reload']) el(id).disabled = false;
       filter();
@@ -378,6 +451,25 @@
       status(`${translate('Could not load settings.')} ${String(error)}`, true);
     }
   }
+  async function refreshWindow() {
+    if (!runtime || document.hidden) return;
+    const reload = pendingReload;
+    const restart = runtime.restartPending;
+    try {
+      await refreshRuntime();
+      filter();
+      if (reload !== pendingReload || restart !== runtime.restartPending) status('');
+    } catch (_) {}
+  }
+  document.addEventListener('visibilitychange', refreshWindow);
+  window.addEventListener('focus', refreshWindow);
+  el('restart').addEventListener('click', async () => {
+    el('restart').disabled = true;
+    await saveQueue;
+    if (lastSaveFailed || !runtime.restartPending) return;
+    try { await invoke('restart_app'); }
+    catch (_) { status(translate('Could not restart Mirlo.'),true); }
+  });
   el('search').addEventListener('input', filter);
   el('category').addEventListener('change', filter);
   el('enabled-only').addEventListener('change', filter);
@@ -386,7 +478,7 @@
     await saveQueue;
     try {
       await invoke('reload_player');
-      pendingReload = false;
+      if (!runtime.safeMode) pendingReload = false;
       status(translate('Player reloaded.'));
     } catch (error) {
       status(`${translate('Could not reload the player.')} ${String(error)}`, true);

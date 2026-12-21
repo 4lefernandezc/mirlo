@@ -6,9 +6,11 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "get_config",
-            "set_config",
+            "get_player_config",
             "set_plugin_config",
-            "get_path",
+            "lyrics_timing",
+            "reset_plugin",
+            "set_session_mode",
             "get_plugin_manifest",
             "get_settings_locale",
             "get_settings_runtime",

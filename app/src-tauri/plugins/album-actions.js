@@ -302,7 +302,39 @@ __MIRLO_PLUGINS__.register('album-actions', {
     this.applyToList(event.currentTarget.id);
   },
 
-  applyToList(id) {
+  confirmChanges(message, es) {
+    // WebView2 disables the page's default script dialogs.
+    return new Promise(resolve => {
+      const dialog = document.createElement('dialog');
+      this.dialog = dialog;
+      dialog.style.cssText = 'background:#191c21;color:#eee;max-width:340px;border:1px solid #444;border-radius:12px;padding:22px;font:15px/1.6 system-ui';
+      const text = document.createElement('p');
+      text.id = 'mirlo-bulk-message';
+      text.style.whiteSpace = 'pre-line';
+      text.textContent = message;
+      dialog.setAttribute('aria-labelledby', text.id);
+      dialog.appendChild(text);
+      for (const [choice, label] of [['cancel', es ? 'Cancelar' : 'Cancel'], ['apply', es ? 'Aplicar' : 'Apply']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.style.cssText = 'cursor:pointer;padding:8px 16px;margin:10px 12px 0 0;border-radius:8px;border:none';
+        if (choice === 'apply') button.style.background = '#f5a524';
+        button.addEventListener('click', () => dialog.close(choice));
+        dialog.appendChild(button);
+      }
+      dialog.addEventListener('close', () => {
+        const approved = this.dialog === dialog && dialog.returnValue === 'apply';
+        dialog.remove();
+        this.dialog = null;
+        resolve(approved);
+      }, { once: true });
+      document.body.appendChild(dialog);
+      dialog.showModal();
+    });
+  },
+
+  async applyToList(id) {
     const selectors = {
       allundislike: '#button-shape-dislike > button[aria-pressed=true]',
       alldislike: '#button-shape-dislike > button[aria-pressed=false]',
@@ -310,7 +342,7 @@ __MIRLO_PLUGINS__.register('album-actions', {
       allunlike: '#button-shape-like > button[aria-pressed=true]',
     };
     const action = this.BUTTON_DEFS.find(def => def.id === id);
-    if (!action || this.resultTimer !== null) return;
+    if (!action || this.dialog || this.resultTimer !== null) return;
     const playlist =
       document.querySelector('ytmusic-playlist-shelf-renderer') ??
       document.querySelector(':nth-last-child(1 of ytmusic-shelf-renderer)');
@@ -323,7 +355,7 @@ __MIRLO_PLUGINS__.register('album-actions', {
     const question = es
       ? `${action.es}.\n\nSe modificarán ${tracks.length} valoraciones. ¿Continuar?`
       : `${action.label}.\n\nThis will change ${tracks.length} ratings. Continue?`;
-    if (!window.confirm(question)) return;
+    if (!await this.confirmChanges(question, es)) return;
     // Only click the confirmed rows, even if the list loads more in the meantime.
     const attempted = tracks.filter(button =>
       button.isConnected && playlist.contains(button) && eligible(button) && button.matches(selectors[id]));
@@ -344,6 +376,8 @@ __MIRLO_PLUGINS__.register('album-actions', {
   },
 
   stop() {
+    this.dialog?.close('cancel');
+    this.dialog = null;
     this.observer?.disconnect();
     this.changeObserver?.disconnect();
     this.observer = null;

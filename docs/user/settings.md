@@ -7,17 +7,45 @@ with `mirlo.exe --settings`.
 
 ## General preferences
 
-Settings includes ad blocking, playback hotkeys, Windows notifications/Discord
-presence, startup update checks, resume playback and close/minimize-to-tray.
-Ad blocking and minimize-to-tray default off; the other switches default on.
-Linux hides the Windows-only notification and Discord presence controls.
-Tray **Quit** exits the application even when close-to-tray is enabled.
+The tray menu lets you play or pause, skip forward or back, see the remaining
+timer and cancel it. **Appearance** has an optional track title in this menu,
+off by default. Close-to-tray defaults on and minimize-to-tray defaults off.
+Use **Quit** in the tray to exit.
+
+In **Playback → When Mirlo opens**, restore the previous state (default),
+restore the same position paused or skip restoration. Choosing a song, using
+media controls or disabling resume during startup cancels a pending restore.
+**Disable autoplay** separately controls pauses on the first automatic load,
+between tracks or both (default). An explicit play command takes precedence.
+Turn off **Keep playing during inactivity** to stop the periodic activity
+signal. Ad blocking is off by default.
+
+Startup update checks are enabled by default. Windows also enables Discord
+presence and background track notifications by default. Linux hides both.
+
+## Session privacy and recovery
+
+- **General → Discreet session** suspends Discord, notifications, track titles
+  in the tray, position saves, LRCLib lyrics and SponsorBlock queries. It
+  preserves the previous resume file. YouTube Music history, desktop media
+  controls, preference saves and update checks operate independently.
+- **Run without extensions** reloads the player without extensions or custom
+  CSS. Use the tray menu or launch with `--safe-mode` if the player controls
+  are inaccessible. Re-enable extensions from the tray or Settings.
+- Both modes end when Mirlo exits. To discard a single extension's stored
+  preferences, choose **Reset** on its card and confirm **Restore defaults**.
+  This also removes that extension's saved EQ profiles or lyric offsets.
+- **Local diagnostics** shows installation type, engine, desktop session,
+  supported codecs, shortcut status, extension errors and any disabled
+  renderer isolation warning. **Copy summary** copies it for your review.
+  It excludes account details, file paths, URLs, key combinations and songs.
 
 ## Shortcut editor
 
-In **General → Playback shortcuts**, edit play/pause, next and previous.
-Enter a Tauri accelerator such as `Ctrl+Alt+K`, or leave a field empty to
-disable that action. Existing configurations retain these defaults:
+In **General → Playback shortcuts**, choose **Record** and press the desired
+keys. Escape cancels recording. You can also type a Tauri accelerator such
+as `Ctrl+Alt+K` or clear a field to disable that action. **Default** restores
+one binding. Existing configurations retain the following defaults.
 
 | Action | Default |
 | --- | --- |
@@ -33,7 +61,7 @@ Saving rejects invalid syntax, duplicate enabled combinations (including
 aliases such as `Ctrl`/`Control`) and combinations the OS cannot register.
 On failure the field returns to its saved value. The check temporarily probes
 new combinations without replacing the running bindings.
-**Restart Mirlo to apply changes**; Reload player is not sufficient.
+**Restart Mirlo** applies changed assignments after queued saves finish.
 
 The restart reminder remains visible after other edits, reloading the player
 or reopening Settings. It clears when you restore the startup assignments or
@@ -57,7 +85,7 @@ on Linux require X11; desktop media keys use MPRIS independently.
 | Exponential volume | Off | Finer low-volume curve |
 | Playback speed | Off | Speed control in the song menu |
 | Skip silences | Off | Skip detected silent sections |
-| Equalizer | Off | Configured audio filters and bass-booster preset |
+| Equalizer | Off | Five bands, preamp, bass boost, local profiles and custom filters |
 | Precise volume | On | Volume HUD, wheel/arrows and optional global shortcuts |
 | Skip disliked songs | Off | Skip tracks marked disliked |
 | Captions selector | On | Select captions and optionally remember their language |
@@ -69,9 +97,6 @@ on Linux require X11; desktop media keys use MPRIS independently.
 | Custom theme | Native/no-op | Preset palettes and custom CSS; no enable toggle |
 | Settings button | On | Open Settings from the player |
 
-Disabling resume cancels a pending restoration. Choosing another song or using
-media controls during startup also stops restoration.
-
 Use the arrow keys, Home or End in the quality and caption menus. Enter and
 Space select the focused item. Escape returns focus to the original button.
 Changing captions keeps paused playback paused.
@@ -80,16 +105,39 @@ Album actions count eligible tracks currently loaded on the page. The
 confirmation covers those rows only. The summary counts rating changes
 visible in the list after one second. It cannot confirm server-side saves.
 
-User overrides take precedence. Silence skipping and SponsorBlock can remove
-natural gaps, intros or outros. Equalizer filter arrays are configured through
-JSON; Settings has a bass-booster option, not band sliders.
+Silence skipping and SponsorBlock can remove natural gaps, intros or outros.
+
+### Equalizer
+
+Enable **Sound → Equalizer** and reload the player once. Adjust the five
+bands or the preamp from −12 to +12 dB in 0.5 dB steps. Lower the preamp
+if a boost causes distortion. **Original sound** bypasses the EQ and
+**Return to equalizer** restores the processed sound. **Flatten** resets
+the graphic bands, bass boost and preamp. Existing custom JSON filters
+remain in the chain except during bypass.
+
+Save up to 16 named local profiles containing the bands, preamp and bass
+boost. Choose a profile and press **Apply** or **Remove**. Once the extension
+is running, EQ changes take effect when saved.
+
+### Synced lyrics
+
+Set the text size to 12–36 px under **Playback → Synced lyrics**. By default
+Mirlo looks up lyrics automatically and can prefetch the next song. Choose
+**Look up lyrics only when the Mirlo panel is open** to disable prefetching
+and restrict queries to the open panel.
+
+In the panel, **−0.25** shows lyrics earlier and **+0.25** shows them later.
+The correction also applies when you click a line to seek. Mirlo remembers
+up to 1,000 song adjustments locally, within ±30 seconds per track. **Reset**
+removes the current song's correction.
 
 ## Language
 
-Settings follow the **system UI language**: Spanish variants use Spanish;
-other languages currently use English. This does not change YouTube Music's
-own language or your regional number/date format. Windows uses the OS user's
-UI language, not the WebView's browser-language preference. Linux uses the
+In **General → Mirlo language**, choose the system default, Spanish or English
+and restart Mirlo. The system default uses Spanish for Spanish variants and
+English otherwise. YouTube Music's own language and regional formatting stay
+unchanged. Windows uses the OS user's UI language. Linux uses the
 inherited `LC_ALL`, `LANGUAGE`, `LC_MESSAGES`, then `LANG` preference.
 
 ## Find and save preferences
@@ -100,28 +148,34 @@ inherited `LC_ALL`, `LANGUAGE`, `LC_MESSAGES`, then `LANG` preference.
 - Filter to enabled items when you only want to see what is active.
 - Changes save individually. The footer confirms success or explains a
   failure; on failure, the control returns to its previous saved value.
-- General options marked immediate take effect without reloading. Extension
-  changes need **Reload player**. Global shortcut changes need an app restart.
+- The footer indicates whether to reload the player or restart Mirlo.
+  Most extension changes need **Reload player**. The restart reminder
+  takes priority when both actions are pending.
 - The appearance palette and custom CSS still use the original stored values;
   translating their labels does not rename configuration keys.
 
 ## Sleep timer
 
-In **Playback → Sleep timer**, choose:
+In **Playback → Sleep timer**, choose a duration or the current track.
 
-- **15, 30 or 60 minutes**: pause when the wall-clock deadline is reached.
-  Time while the computer is suspended counts; if the deadline passes while
+- **15, 30 or 60 minutes**, or **Custom duration** for 1–1,440 whole minutes.
+  **Add 10 min** extends an active deadline up to the same limit.
+  Time while the computer is suspended counts. If the deadline passes while
   asleep, Mirlo pauses on resume when the native worker runs again. Manual
   clock changes also affect this deadline.
-- **At the end of this track**: pause after the current loaded track finishes.
+- **At the end of this track** pauses after the current loaded track finishes.
   You cannot arm this mode while an identified advertisement is playing or
   before a track is loaded. Changing to another track cancels this mode.
 
-Press **Start timer** to arm or replace it. The countdown/current mode is
-visible in Settings. **Cancel timer** stops it without pausing the song.
+Optionally select the fade before starting. With Web Audio available, Mirlo
+gradually lowers the sound over the last 30 seconds. The saved volume stays
+unchanged. Canceling or extending a timer restores normal gain.
+
+Press **Start timer** to arm or replace it. The countdown or current mode is
+visible in Settings and the tray. **Cancel timer** stops it without pausing the song.
 The timer runs in the native shell, so closing Settings or hiding the player
 does not cancel it. It is not written to config and resets when Mirlo exits.
-It pauses playback; it does not shut down the app or the computer.
+It pauses playback and leaves the app and the computer running.
 
 After a timer pause, the renderer blocks late automatic playback for four
 seconds. Real pointer/keyboard input or a shell media control releases that

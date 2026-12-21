@@ -16,9 +16,7 @@ PAGE = """<!doctype html><meta charset="utf-8">
 <title>Waiting</title>
 <script>
 window.onerror = (message) => { document.title = 'Failed ' + message; };
-const context = new OfflineAudioContext(1, 4096, 44100);
-const input = context.createGain();
-input.connect(context.destination);
+let context, input;
 let equalizer;
 window.__MIRLO_PLUGINS__ = {
   register(id, plugin) { equalizer = plugin; },
@@ -27,11 +25,15 @@ window.__MIRLO_PLUGINS__ = {
 </script>
 <script>__PLUGIN__</script>
 <script>
-(async () => {
+async function check(settings, ratio, count) {
+  context = new OfflineAudioContext(1, 4096, 44100);
+  input = context.createGain();
+  input.connect(context.destination);
   const filters = [450, 1700].map(frequency => ({ type: 'peaking', frequency, Q: 1, gain: 0 }));
   const options = { ...equalizer.defaults, filters };
   await equalizer.start({ getConfig: async () => options });
-  if (equalizer.appliedFilters.length !== 2) throw Error('Missing filters');
+  equalizer.onConfigChange({...options, ...settings});
+  if (equalizer.appliedFilters.length !== count) throw Error('Incorrect filter count');
   const signal = context.createBufferSource();
   signal.buffer = context.createBuffer(1, context.length, context.sampleRate);
   const pcm = signal.buffer.getChannelData(0);
@@ -40,17 +42,29 @@ window.__MIRLO_PLUGINS__ = {
   signal.connect(input);
   signal.start();
   const rendered = (await context.startRendering()).getChannelData(0);
-  const error = rendered.reduce((max, sample, i) => Math.max(max, Math.abs(sample - reference[i])), 0);
+  const error = rendered.reduce((max, sample, i) => Math.max(max, Math.abs(sample - ratio * reference[i])), 0);
   if (!(error < 0.00001)) throw Error('Peak error ' + error);
-  document.title = 'Passed with peak error ' + error;
+  equalizer.stop();
+  return error;
+}
+(async () => {
+  const errors = [
+    await check({}, 1, 2),
+    await check({preamp: -6}, 10 ** (-6 / 20), 3),
+    await check({preamp: 8, bands: [2,3,4,5,6], bypass: true}, 1, 0),
+  ];
+  document.title = 'Passed flat / preamp / bypass with peak errors ' + errors.join(', ');
 })().catch(error => { document.title = 'Failed ' + error; });
 </script>"""
 
 
-def main():
+def run_page(page, width=800, height=600):
+    # A headless GTK backend can report -1 DPI, yielding a negative CSS viewport.
+    Gtk.Settings.get_default().set_property("gtk-xft-dpi", 96 * 1024)
     context = WebKit2.WebContext.new_ephemeral()
     view = WebKit2.WebView.new_with_context(context)
     window = Gtk.Window()
+    window.set_default_size(width, height)
     window.add(view)
     result = []
 
@@ -64,7 +78,7 @@ def main():
     view.connect("web-process-terminated", lambda *_: Gtk.main_quit())
     GLib.timeout_add_seconds(20, Gtk.main_quit)
     window.show_all()
-    view.load_html(PAGE.replace("__PLUGIN__", PLUGIN.read_text(encoding="utf-8")), None)
+    view.load_html(page, None)
     Gtk.main()
     window.destroy()
     print(result[0] if result else "No result from WebKitGTK")
@@ -72,4 +86,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_page(PAGE.replace("__PLUGIN__", PLUGIN.read_text(encoding="utf-8"))))

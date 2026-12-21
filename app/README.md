@@ -61,7 +61,7 @@ with `node --test tools/tests/*.test.mjs` and require no native compilation.
 | Change | Apply it |
 | --- | --- |
 | `plugins/*.js` or `src/bridge.js`, with `MIRLO_DEV_SRC` set | Quit and reopen the app; no Rust rebuild |
-| Extension configuration in Settings | Reload player; global shortcuts require an app restart |
+| Extension configuration in Settings | Reload player for most changes. Running EQ updates live. Global shortcuts and language require restart |
 | `app/ui/*` | Debug rebuild and reopen; assets are embedded |
 | Rust, capabilities, manifest or dependencies | Debug rebuild and reopen |
 
@@ -89,8 +89,8 @@ Additional JSON options include:
 
 - `media_shortcuts.play_pause` / `next` / `previous`: playback accelerators;
   empty disables an action. Settings exposes these fields.
-- `equalizer.filters`: array of `{type, frequency, Q, gain}`.
-  Settings exposes the bass-booster preset, not individual filter sliders.
+- `equalizer.filters` accepts an array of `{type, frequency, Q, gain}` in
+  addition to the graphic bands, preamp and bass booster in Settings.
 - `precise-volume.globalShortcuts.volumeUp` / `volumeDown`: Tauri accelerator
   strings; empty disables the binding, restart applies changes.
 - `discord_client_id`: optional public application-ID override;
@@ -109,6 +109,14 @@ Edit configuration by hand only while the app is fully closed.
 default. Use a separate `MIRLO_DATA_DIR` for test profiles. Do not publish logs
 or captures without checking for account details, playback metadata and paths.
 
+For Windows memory comparisons, start Mirlo with an isolated profile, set
+up the scenario and attach the sampler. Repeat with `Hidden` and `Paused`.
+The scenario labels the measurements and leaves playback under your control.
+
+```powershell
+./tools/measure-memory.ps1 -ProcessName mirlo -Scenario Visible -SampleMinutes 5,30,60 -PassThru
+```
+
 ## Checks
 
 ```powershell
@@ -117,6 +125,7 @@ cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
 cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path app/src-tauri/Cargo.toml --lib
 node --test tools/tests/*.test.mjs
+./tools/tests/measure-memory.test.ps1
 ```
 
 Linux packaging and integration checks use `xvfb` and `xauth` for a virtual
@@ -126,6 +135,9 @@ display. The offline audio test also uses `python3-gi` and
 ```sh
 python3 tools/tests/test_linux_packaging.py
 python3 tools/tests/appimage-candidate/test_wrapper.py
+python3 -B tools/tests/test_updater_manifest.py
 WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a /usr/bin/python3 -B tools/tests/test_web_audio.py
+WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a /usr/bin/python3 -B tools/tests/test_webkit_settings.py
+WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a /usr/bin/python3 -B tools/tests/test_webkit_player.py
 xvfb-run -a cargo test --manifest-path app/src-tauri/Cargo.toml --lib -- --ignored --exact updates::tests::gtk_update_requires_explicit_confirmation
 ```

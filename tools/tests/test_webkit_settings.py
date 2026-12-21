@@ -1,0 +1,79 @@
+"""Run the actual Settings page with a local IPC fixture in ephemeral WebKitGTK."""
+import json
+from pathlib import Path
+import re
+import sys
+
+from test_web_audio import run_page
+
+
+APP = Path(__file__).resolve().parents[2] / "app"
+UI = APP / "ui"
+
+
+def settings_page():
+    source = (APP / "src-tauri/src/plugins.rs").read_text(encoding="utf-8")
+    raw = re.search(r"json!\((\[[\s\S]*?\])\)\s*}", source)[1]
+    manifest = json.loads(re.sub(r",\s*([}\]])", r"\1", raw))
+    html = (UI / "settings.html").read_text(encoding="utf-8")
+    html = re.sub(r'    <script defer src="[^"]+"></script>', "", html)
+    html = html.replace('src="mirlo.png"', '')
+    scripts = "\n".join((UI / name).read_text(encoding="utf-8") for name in
+                        re.findall(r'<script defer src="([^"]+)"', (UI / "settings.html").read_text(encoding="utf-8")))
+    setup = """
+window.onerror = message => { document.title = 'Failed ' + message; };
+const settings = {plugins: {}};
+window.__TAURI_INTERNALS__ = {
+  async invoke(cmd,args) {
+    if (cmd === 'get_settings_locale') return 'es';
+    if (cmd === 'get_plugin_manifest') return __MANIFEST__;
+    if (cmd === 'get_settings_runtime') return {windows: false, restartPending:true,
+      diagnostics:{display:'Wayland',sandboxFallback:true,shortcuts:2,failedKeys:['Next track']}};
+    if (cmd === 'get_config') return settings;
+    if (cmd === 'get_sleep_timer') return {id:0, mode:'off'};
+    if (cmd === 'patch_settings') {
+      Object.assign(settings.plugins, args.patch.plugins || {});
+      return settings;
+    }
+    throw Error(cmd);
+  }
+};
+""".replace("__MANIFEST__", json.dumps(manifest))
+    test = """
+(async () => {
+  const check = (ok, why) => { if (!ok) throw Error(why); };
+  const el = id => document.getElementById(id);
+  await new Promise(resolve=>setTimeout(resolve,100));
+  check(document.documentElement.lang === 'es', 'language');
+  check(!el('restart').hidden, 'restart reminder');
+  check(document.querySelectorAll('article[data-plugin]').length === 20, 'extension count');
+  check(!el('notifications') && el('notice').textContent.includes('X11'), 'platform notice');
+  check(window.innerWidth === 640, 'unexpected test viewport ' + innerWidth);
+  check(document.documentElement.scrollWidth <= window.innerWidth, 'horizontal overflow');
+  const slider = el('eq-band-0');
+  const rect = slider.getBoundingClientRect();
+  check(rect.height > 100 && rect.width < 45, 'band geometry');
+  slider.value = '2.5';
+  slider.dispatchEvent(new Event('change'));
+  await new Promise(resolve => setTimeout(resolve,40));
+  check(settings.plugins.equalizer.bands[0] === 2.5, 'band save');
+  el('reset-equalizer').click();
+  const warning = el('cancel-reset-equalizer').parentNode.querySelector('small');
+  check(warning.offsetWidth > 0 && warning.textContent.includes('perfiles'), 'profile removal warning');
+  check(document.documentElement.scrollWidth <= innerWidth, 'reset overflow');
+  el('cancel-reset-equalizer').click();
+  check(!warning.offsetWidth && slider.value === '2.5', 'reset canceled');
+  el('timer-preset').value = 'custom';
+  el('timer-preset').dispatchEvent(new Event('change'));
+  check(el('timer-custom').offsetWidth > 0, 'custom timer');
+  el('search').value='ecualizador';
+  el('search').dispatchEvent(new Event('input'));
+  check(slider.offsetHeight > 0 && !el('timer-custom').offsetWidth, 'filter');
+  document.title = 'Passed Settings layout and interaction at ' + window.innerWidth + 'px';
+})().catch(err=>{document.title='Failed ' + err;});
+"""
+    return html.replace("</body>", "<script>" + setup + scripts + "\n" + test + "</script></body>")
+
+
+if __name__ == "__main__":
+    sys.exit(run_page(settings_page(), 640, 480))

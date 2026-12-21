@@ -9,7 +9,7 @@ const target = { videoId: 'saved', position: 94, paused: true };
 
 // Keep the entire bridge in the test. Isolating just refreshConfig or resume
 // misses regressions in document startup, capture listeners and plugin wiring.
-function load({ plugins = {}, onWait, audioContext, clock, language } = {}) {
+function load({ plugins = {}, onWait, audioContext, clock, language, session = {}, timing } = {}) {
   const reports = [], actions = [], links = [], intervals = [];
   let scan, now = 2000;
   class Events {
@@ -63,7 +63,8 @@ function load({ plugins = {}, onWait, audioContext, clock, language } = {}) {
     __MIRLO_BOOT__: { language },
     fetch: async () => ({}),
     __TAURI_INTERNALS__: { async invoke(cmd, args) {
-      if (cmd === 'get_config') return { plugins };
+      if (cmd === 'get_player_config') return { plugins, ...session };
+      if (cmd === 'lyrics_timing') return timing?.(args) ?? 0;
       if (cmd === 'report_player_state') reports.push(args);
     } },
   };
@@ -72,7 +73,7 @@ function load({ plugins = {}, onWait, audioContext, clock, language } = {}) {
     location: { href: 'https://music.youtube.com/' }, XMLHttpRequest: class {},
     EventTarget: Events, Event, CustomEvent: Event, HTMLVideoElement: Video,
     MutationObserver: class { constructor(fn) { scan = fn; } observe() {} },
-    AudioContext: audioContext, AbortController, performance: { now: () => now },
+    AudioContext: audioContext, AbortController, URLSearchParams, performance: { now: () => now },
     setInterval(fn, ms) { intervals.push(ms); },
     setTimeout(fn, ms) { now += ms; onWait?.(ms, state, document, window.__mirlo); fn(); },
     ...clock,
@@ -81,8 +82,9 @@ function load({ plugins = {}, onWait, audioContext, clock, language } = {}) {
   const host = window.__MIRLO_PLUGINS__;
   context.__MIRLO_PLUGINS__ = host;
   const start = async () => {
-    for (const name of Object.keys(plugins)) vm.runInContext(source(`plugins/${name}.js`), context);
-    host.init();
+    await host.init(() => {
+      for (const name of Object.keys(plugins)) vm.runInContext(source(`plugins/${name}.js`), context);
+    });
     await settle();
   };
   const messages = (kind) => reports.filter(r => r.kind === kind).map(r => r.data);
@@ -98,6 +100,25 @@ test('configuration refreshes install neither duplicate intervals nor extra even
   assert.equal(intervals.filter(ms => ms === 900_000).length, 1);
   assert.equal(Events.prototype.addEventListener, add);
   assert.equal(Event.prototype.preventDefault, prevent);
+});
+
+test('turning the inactivity signal off and on never leaks an interval', async () => {
+  const running = new Map();
+  let timerId = 0;
+  const { bridge, start } = load({ session: { keepActive: false }, clock: {
+    setInterval(_, ms) { running.set(++timerId, ms); return timerId; },
+    clearInterval(id) { running.delete(id); },
+  } });
+  await start();
+  const count = () => [...running.values()].filter(ms => ms === 900_000).length;
+  assert.equal(count(), 0);
+  for (let i = 0; i < 50; i++) {
+    bridge.setKeepActive(true);
+    bridge.setKeepActive(true);
+    assert.equal(count(), 1);
+    bridge.setKeepActive(false);
+    assert.equal(count(), 0);
+  }
 });
 
 test('A → B → A reports only active media once and resets the time throttle', () => {
@@ -227,14 +248,14 @@ test('bulk rating changes require approval and are limited to eligible loaded ro
   const list = { isConnected: true, contains: row => rows.includes(row), querySelectorAll: () => rows };
   document.querySelector = selector => selector === 'ytmusic-playlist-shelf-renderer' ? list :
     selector === 'ytmusic-app' ? { toastService: { show: text => notices.push(text) } } : null;
-  window.confirm = message => { prompts.push(message); return false; };
-  plugin.applyToList('alllike');
+  plugin.confirmChanges = message => { prompts.push(message); return false; };
+  await plugin.applyToList('alllike');
   assert.match(prompts[0], /2 valoraciones/);
   assert.deepEqual(clicked, []);
   assert.equal(fixture.tasks.size, 0);
-  window.confirm = () => { rows.push(row(4)); return true; };
-  plugin.applyToList('alllike');
-  plugin.applyToList('alllike');
+  plugin.confirmChanges = () => { rows.push(row(4)); return true; };
+  await plugin.applyToList('alllike');
+  await plugin.applyToList('alllike');
   assert.deepEqual(clicked, [1, 2]);
   assert.equal(fixture.tasks.size, 1);
   const [finish] = fixture.tasks.values();
@@ -364,7 +385,7 @@ function audioFixture() {
   let filters = 0;
   class AudioContext {
     destination = node('out');
-    createGain() { return node('input'); }
+    createGain() { return node(this.input ? 'preamp' : (this.input = 'input')); }
     createMediaElementSource(video) {
       assert.ok(!sources.includes(video), 'one source per element');
       sources.push(video);
@@ -468,4 +489,103 @@ test('silence analysis sleeps while paused, resumes once and is cancelled by sto
   late();
   state.video.fire('play');
   assert.equal(tasks.size, 0);
+});
+
+test('recovery mode bypasses even registration-time CSS and keeps playback available', async () => {
+  const { host, bridge, actions } = load({session:{ safeMode:true }});
+  let ran=false;
+  await host.init(() => { ran=true; });
+  assert.equal(ran,false);
+  assert.equal(host.ids().length,0);
+  bridge.player.seek(8);
+  assert.deepEqual(actions,[['saved','seek',8]]);
+  for (const name of ['setConfig','restart','reload','getPath']) assert.equal(bridge[name],undefined);
+});
+
+test('live EQ combines five bands and preamp, compares original audio and restores processing', async () => {
+  const fixture = audioFixture();
+  const { bridge, host, start } = load({...fixture,plugins:{equalizer:{enabled:true}}});
+  await start();
+  const eq = host.get('equalizer');
+  const options={enabled:true,bands:[1,2,3,4,-3],preamp:-6};
+  bridge.applyEqualizer(options);
+  assert.equal(eq.appliedFilters.length,6);
+  assert.ok(Math.abs(eq.appliedFilters[0].gain.value - 10 ** (-6/20)) < 0.00001);
+  assert.deepEqual(Array.from(eq.appliedFilters.slice(1),band=>band.frequency.value),[60,230,910,3600,14000]);
+  assert.equal([...fixture.edges].filter(edge=>edge.endsWith('→ out')).length,1);
+  bridge.applyEqualizer({...options,bypass:true});
+  assert.deepEqual(fixture.edges,new Set(['A → input','input → out']));
+  bridge.applyEqualizer(options);
+  assert.equal(eq.appliedFilters.length,6);
+  host.disable('equalizer');
+  assert.deepEqual(fixture.edges,new Set(['A → input','input → out']));
+});
+
+test('timer fade uses shared gain, leaving media volume and EQ alone on cancel or extension', async () => {
+  const fixture = audioFixture();
+  const { state,host,bridge,start }=load({...fixture,plugins:{equalizer:{enabled:true,bands:[2,0,0,0,0]}}});
+  await start();
+  const original = new Set(fixture.edges);
+  const { audioSource }=await host.audio();
+  state.video.volume = 0.43;
+  state.video.currentTime = 185;
+  const apply=bridge.sleepTimer.configure;
+  apply({id:1,mode:'track',videoId:'saved',fade:true});
+  assert.equal(audioSource.gain.value,0.5);
+  state.video.currentTime = 197;
+  state.video.fire('timeupdate');
+  assert.equal(audioSource.gain.value,0.1);
+  apply({id:2,mode:'off'});
+  assert.equal(audioSource.gain.value,1);
+  apply({id:3,mode:'minutes',fade:true,endsAt:Date.now()+15000});
+  assert.ok(Math.abs(audioSource.gain.value-0.5)<0.02);
+  apply({id:4,mode:'minutes',fade:true,endsAt:Date.now()+615000});
+  assert.equal(audioSource.gain.value,1);
+  assert.equal(state.video.volume,0.43);
+  assert.deepEqual(fixture.edges,original);
+});
+
+test('switching to discreet mode aborts SponsorBlock and prevents lookups on later songs', async () => {
+  const {state,host,start,bridge}=load({plugins:{sponsorblock:{enabled:true}}});
+  await start();
+  const plugin=host.get('sponsorblock');
+  const pending=[];
+  plugin.fetchSegments=(id,signal)=>new Promise(resolve=>pending.push({id,signal,resolve}));
+  const loadTrack=()=>plugin.videoDataChangeListener({detail:{name:'dataloaded'}});
+  const old=loadTrack();
+  bridge.setDiscreet(true);
+  assert.equal(pending[0].signal.aborted,true);
+  pending[0].resolve([[0,100]]);
+  await old;
+  state.api.id='second';
+  await loadTrack();
+  assert.equal(pending.length,1);
+  assert.equal(plugin.currentSegments.length,0);
+  bridge.setDiscreet(false);
+  assert.equal(pending[1].id,'second');
+  pending[1].resolve([]);
+});
+
+test('host reports only the known plugin id on initialization failures',async () => {
+  const {host,messages}=load();
+  host.register('navigation',{onPlayerApiReady(){throw Error('synthetic');}});
+  await host.enable('navigation');
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(messages('plugin-failed'))),[{id:'navigation'}]);
+});
+
+test('a failed start cleans up without running player hooks and allows another attempt', async () => {
+  const { host, messages } = load();
+  let attempts = 0, stopped = 0, ready = 0;
+  host.register('navigation', {
+    async start() { if (!attempts++) throw Error('synthetic'); },
+    stop() { stopped++; },
+    onPlayerApiReady() { ready++; },
+  });
+  await host.enable('navigation');
+  assert.equal(stopped, 1);
+  assert.equal(ready, 0);
+  assert.equal(messages('plugin-failed').length, 1);
+  await host.enable('navigation');
+  assert.equal(ready, 1);
 });

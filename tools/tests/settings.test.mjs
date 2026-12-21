@@ -11,6 +11,9 @@ const flush = () => new Promise(setImmediate);
 
 test('Settings defaults and bounds match every registered extension', () => {
   for (const entry of manifest) {
+    assert.ok(['General','Playback','Appearance','Integrations','Sound'].includes(entry.category));
+    assert.equal(entry.platform,'all');
+    assert.equal(entry.reloadNeeded,true);
     const script = readFileSync(new URL(`../../app/src-tauri/plugins/${entry.id}.js`, import.meta.url), 'utf8');
     let defaults;
     vm.runInNewContext(script, {
@@ -23,6 +26,9 @@ test('Settings defaults and bounds match every registered extension', () => {
     for (const option of entry.options || []) {
       const actual = option.path.reduce((object, key) => object?.[key], defaults);
       const label = `${entry.id}.${option.path.join('.')}`;
+      const expected = option.path[0] === 'globalShortcuts' ? 'restart' : entry.id === 'equalizer' ? 'live' : 'reload';
+      assert.equal(option.apply || 'reload', expected, label);
+      assert.equal(typeof actual, ['select','textarea'].includes(option.type) ? 'string' : option.type, label);
       assert.equal(actual, option.default, label);
       if (option.type === 'number') assert.ok(actual >= option.min && actual <= option.max, label);
       if (option.type === 'select') assert.ok(option.choices.includes(actual), label);
@@ -36,7 +42,8 @@ test('runtime and timer controls stay local to the Settings window', () => {
   )).permissions;
   const player = permissions('main');
   const settings = permissions('settings');
-  for (const cmd of ['get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer']) {
+  assert.deepEqual(player, ['allow-get-player-config','allow-set-plugin-config','allow-lyrics-timing','allow-report-player-state','allow-open-settings']);
+  for (const cmd of ['get-config', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
     assert.ok(settings.includes(`allow-${cmd}`));
     assert.ok(!player.includes(`allow-${cmd}`));
   }
@@ -58,7 +65,16 @@ class Element {
   append(...children) { children.forEach((c) => this.appendChild(c)); }
   setAttribute(key, value) { this[key] = value; }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
-  async fire(type) { await Promise.all((this.listeners[type] || []).map((fn) => fn({ target: this }))); }
+  focus() { this.focused = true; }
+  querySelector(selector) {
+    const path = selector.match(/data-path="([^"]+)"/)?.[1];
+    return path && descendants(this).find(node => node.dataset.path === path);
+  }
+  async fire(type, fields = {}) {
+    await Promise.all((this.listeners[type] || []).map((fn) => fn({
+      target: this, preventDefault() {}, stopPropagation() {}, ...fields,
+    })));
+  }
   checkValidity() {
     if (this.type !== 'number') return true;
     return (!this.required || this.value !== '') && Number.isFinite(Number(this.value)) &&
@@ -71,7 +87,7 @@ const descendants = (root) => [root, ...root.children.flatMap(descendants)];
 async function load(language = 'es', runtime = { windows: true, restartPending: false }) {
   const root = new Element('html');
   const ids = {};
-  for (const id of ['reload', 'status', 'search', 'category', 'enabled-only', 'groups', 'empty']) {
+  for (const id of ['reload', 'restart', 'notice', 'status', 'search', 'category', 'enabled-only', 'groups', 'empty']) {
     ids[id] = root.appendChild(new Element('div'));
     ids[id].id = id;
   }
@@ -87,13 +103,19 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
       } else target[key] = value;
     }
   }
-  const window = { __TAURI_INTERNALS__: { async invoke(cmd, args) {
+  const window = { addEventListener(name, fn) { this['on' + name] = fn; }, __TAURI_INTERNALS__: { async invoke(cmd, args) {
     backend.calls.push({ cmd, args: args && copy(args) });
     if (cmd === 'get_settings_locale') return language;
     if (cmd === 'get_settings_runtime') return copy(runtime);
     if (cmd === 'get_plugin_manifest') return copy(manifest);
     if (cmd === 'get_config') return copy(backend.config);
     if (cmd === 'reload_player') return;
+    if (cmd === 'set_session_mode') { runtime[args.mode] = args.enabled; return; }
+    if (cmd === 'reset_plugin') {
+      delete backend.config.plugins[args.pluginId];
+      return copy(backend.config);
+    }
+    if (cmd === 'restart_app') { backend.restartPendingSaves = backend.pending; return; }
     if (cmd === 'get_sleep_timer') {
       const result = copy(backend.timer);
       if (backend.timerReadDelay) await backend.timerReadDelay;
@@ -101,9 +123,14 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
     }
     if (cmd === 'set_sleep_timer') {
       if (backend.timerError) throw backend.timerError;
+      if (args.preset === 'extend') {
+        backend.timer.endsAt += 600000;
+        backend.timer.id++;
+        return copy(backend.timer);
+      }
       backend.timer = { id: backend.timer.id + 1, mode: args.preset === 'off' ? 'off' :
         args.preset === 'track' ? 'track' : 'minutes',
-        endsAt: Date.now() + Number(args.preset) * 60_000 };
+        fade: args.fade, endsAt: Date.now() + Number(args.preset) * 60_000 };
       return copy(backend.timer);
     }
     if (cmd === 'patch_settings') {
@@ -115,15 +142,17 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
       if (backend.saveError) { const error = backend.saveError; backend.saveError = null; throw error; }
       merge(backend.config, copy(args.patch));
       const volume = backend.config.plugins['precise-volume'];
+      if (args.patch.language) runtime.restartPending = true;
       if (args.patch.media_shortcuts || args.patch.plugins?.['precise-volume']) {
         runtime.restartPending = !!backend.config.media_shortcuts ||
-          !!(volume.enabled && volume.globalShortcuts?.volumeUp);
+          !!(volume?.enabled && volume.globalShortcuts?.volumeUp);
       }
       return copy(backend.config);
     }
     throw new Error(`Unexpected command: ${cmd}`);
   } } };
   const document = {
+    addEventListener() {},
     documentElement: root,
     getElementById: (id) => ids[id] || descendants(root).find((node) => node.id === id),
     createElement: (tag) => new Element(tag),
@@ -132,6 +161,8 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
   const intervals = [];
   const context = vm.createContext({ window, document, console, setInterval: (fn) => intervals.push(fn) });
   vm.runInContext(ui('settings-i18n.js'), context);
+  vm.runInContext(ui('settings-controls.js'), context);
+  vm.runInContext(ui('equalizer.js'), context);
   vm.runInContext(ui('settings.js'), context);
   await flush();
   const plugin = (id) => descendants(root).find((node) => node.dataset.plugin === id);
@@ -344,4 +375,164 @@ test('native shortcut errors are localized and restore the last saved binding', 
     if (kind === 'duplicate-shortcut') assert.match(ids.status.textContent, /Reproducir \/ pausar/);
     assert.equal(backend.config.media_shortcuts, undefined);
   }
+});
+
+test('search finds the new timer, equalizer and automatic pause controls by their localized labels', async () => {
+  const { ids, document, plugin } = await load();
+  for (const [query, target] of [
+    ['30 segundos', document.getElementById('sleep-timer')],
+    ['sonido original', plugin('equalizer')],
+    ['entre canciones', plugin('disable-autoplay')],
+  ]) {
+    ids.search.value = query;
+    await ids.search.fire('input');
+    assert.equal(target.hidden, false, query);
+    assert.equal(plugin('navigation').hidden, true);
+  }
+});
+
+test('a tray change refreshes recovery mode on focus and preserves unapplied settings', async () => {
+  const runtime = { windows: true, reloadPending: true };
+  const { document, window, ids } = await load('en', runtime);
+  runtime.safeMode = true;
+  await window.onfocus();
+  assert.equal(document.getElementById('safeMode').checked, true);
+  await ids.reload.fire('click');
+  assert.match(ids.status.textContent, /Reload required/);
+  runtime.safeMode = false;
+  runtime.reloadPending = false;
+  await window.onfocus();
+  assert.equal(document.getElementById('safeMode').checked, false);
+  assert.doesNotMatch(ids.status.textContent, /Reload required/);
+});
+
+test('session switches do not write preferences and support data excludes account details', async () => {
+  const { document, backend, ids } = await load('es', {windows:false, diagnostics:{
+    version:'0.1.14',installation:'AppImage',display:'Wayland',engine:'WebKitGTK',codecs:[true,true,false,false],
+    shortcuts:2, failedKeys:['Next track'],failedPlugins:['synced-lyrics'], sandboxFallback:true,
+    path:'secret',title:'secret',customCss:'secret',
+  }});
+  const get = document.getElementById;
+  for (const id of ['safeMode','discreet']) {
+    get(id).checked = true;
+    await get(id).fire('change');
+    assert.deepEqual(backend.calls.at(-1).args,{mode:id,enabled:true});
+  }
+  assert.ok(!backend.calls.some(call => call.cmd === 'patch_settings'));
+  assert.match(get('support-summary').value,/AppImage/);
+  assert.doesNotMatch(get('support-summary').value,/secret/);
+  assert.match(ids.notice.textContent,/X11/);
+  assert.match(ids.notice.textContent,/sin aislamiento/);
+});
+
+test('shortcut capture supports cancellation, conflicts, defaults and queued restart', async () => {
+  const { document, backend, ids } = await load();
+  const get = document.getElementById;
+  const record = get('capture-next');
+  await record.fire('click');
+  await record.fire('keydown',{key:'Escape'});
+  assert.equal(backend.config.media_shortcuts,undefined);
+  const chord = {key:'k',code:'KeyK',ctrlKey:true,shiftKey:true};
+  backend.saveError = {kind:'duplicate-shortcut',action:'Next track',other:'Play / pause'};
+  await record.fire('click');
+  await record.fire('keydown',chord);
+  assert.match(ids.status.textContent,/otra acción/);
+  assert.equal(get('shortcut-next').value,'Ctrl+Alt+ArrowRight');
+  await record.fire('click');
+  await record.fire('keydown',chord);
+  assert.equal(backend.config.media_shortcuts.next,'Ctrl+Shift+K');
+  assert.equal(ids.restart.hidden,false);
+  await get('default-next').fire('click');
+  assert.equal(backend.config.media_shortcuts.next,'Ctrl+Alt+ArrowRight');
+  await get('capture-volumeUp').fire('click');
+  await get('capture-volumeUp').fire('keydown',{key:'ArrowUp',code:'ArrowUp',altKey:true,ctrlKey:true});
+  assert.equal(backend.config.plugins['precise-volume'].globalShortcuts.volumeUp,'Ctrl+Alt+ArrowUp');
+  const pending = get('notifications').fire('change');
+  await ids.restart.fire('click');
+  await pending;
+  assert.equal(backend.restartPendingSaves,0);
+  assert.equal(backend.calls.at(-1).cmd,'restart_app');
+});
+
+test('resume, automatic pause, language and resetting one extension remain independent', async () => {
+  const { document, backend, ids, control } = await load();
+  const get = document.getElementById;
+  const edit = async (id,value) => { get(id).value=value; await get(id).fire('change'); };
+  for (const [key,enabled,paused] of [['off',false,false],['previous',true,false],['paused',true,true]]) {
+    await edit('resume-mode',key);
+    assert.equal(backend.config.resume_playback,enabled);
+    assert.equal(backend.config.resume_paused,paused);
+  }
+  await edit('autopause-mode','later');
+  assert.deepEqual(backend.config.plugins['disable-autoplay'],{applyOnce:false,pauseOnStart:false});
+  await edit('language','es');
+  assert.equal(backend.config.language,'es');
+  assert.equal(ids.restart.hidden,false);
+  await get('reset-precise-volume').fire('click');
+  assert.ok(backend.config.plugins['precise-volume']);
+  await get('confirm-reset-precise-volume').fire('click');
+  assert.equal(backend.config.plugins['precise-volume'],undefined);
+  assert.equal(control('precise-volume').checked,true);
+  assert.equal(backend.config.plugins['disable-autoplay'].pauseOnStart,false);
+});
+
+test('an active timer restores fade without clobbering the next selection on every poll', async () => {
+  const { document, backend, intervals } = await load();
+  const fade = document.getElementById('timer-fade');
+  backend.timer = { id: 8, mode: 'track', fade: true };
+  intervals[0]();
+  await flush();
+  assert.equal(fade.checked, true);
+  fade.checked = false;
+  intervals[0]();
+  await flush();
+  assert.equal(fade.checked, false);
+});
+
+test('custom timer validates minutes, fades and adds ten minutes without saving preferences', async () => {
+  const { document, backend } = await load();
+  const get = document.getElementById;
+  get('timer-preset').value='custom';
+  await get('timer-preset').fire('change');
+  for (const n of [0,1.5,1441]) {
+    get('timer-custom').value=String(n);
+    await get('timer-start').fire('click');
+    assert.equal(backend.timer.mode,'off');
+  }
+  get('timer-fade').checked=true;
+  get('timer-custom').value='12';
+  await get('timer-start').fire('click');
+  assert.equal(backend.timer.fade,true);
+  const end = backend.timer.endsAt;
+  await get('timer-extend').fire('click');
+  assert.equal(backend.timer.endsAt,end+600_000);
+  assert.ok(!backend.calls.some(c=>c.cmd==='patch_settings'));
+});
+
+test('EQ edits merge during rapid changes and profiles restore preamp, bands and bass', async () => {
+  const { document, backend, control } = await load();
+  const get = document.getElementById;
+  const move = (n,v) => { get('eq-band-'+n).value=v; return get('eq-band-'+n).fire('change'); };
+  const eq=()=>backend.config.plugins.equalizer;
+  await Promise.all([move(0,'3.5'),move(2,'-1'),move(5,'-6')]);
+  assert.deepEqual(eq().bands,[3.5,0,-1,0,0]);
+  const bass=control('equalizer','presets.bass-booster');
+  bass.checked=true;
+  await bass.fire('change');
+  get('eq-name').value='Mi perfil';
+  await get('eq-save').fire('click');
+  assert.equal(eq().profiles.length,1);
+  await get('eq-flat').fire('click');
+  assert.equal(eq().preamp,0);
+  assert.equal(bass.checked,false);
+  await get('eq-apply').fire('click');
+  assert.equal(eq().preamp,-6);
+  assert.equal(bass.checked,true);
+  await get('eq-compare').fire('click');
+  assert.equal(eq().bypass,true);
+  backend.failNext=true;
+  await move(2,'2');
+  assert.equal(get('eq-band-2').value,-1);
+  await get('eq-remove').fire('click');
+  assert.equal(eq().profiles.length,0);
 });

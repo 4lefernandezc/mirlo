@@ -2,12 +2,12 @@
  * Mirlo bridge — injected at document start into the official player.
  *
  * Player bridge (see docs/architecture.md):
- *   - config:            get / set (through the shell's JSON store)
+ *   - config:            renderer preferences and scoped plugin writes
  *   - player state:      reported to the shell as `report_player_state`
  *                        `{kind, data}` messages (play-or-paused, time-changed,
  *                        volume-changed, seeked, video-src-changed, navigation,
  *                        player-api-loaded, bridge-ready)
- *   - lifecycle:         reload / restart through shell commands
+ *   - lifecycle:         open local Settings through a shell command
  *   - player control:    window.__mirlo.player.{play, pause, playPause, next,
  *                        previous, seek} (used by global hotkeys and the
  *                        SMTC media session through `eval`)
@@ -241,6 +241,40 @@
   function createSleepTimer() {
     let timer = { id: 0, mode: 'off' };
     let holdUntil = 0;
+    let gain = null;
+    // The temporary gain never writes the media volume or the precise-volume preference.
+    const updateFade = () => {
+      let remaining = Infinity;
+      if (timer.fade && timer.mode === 'minutes') remaining = (timer.endsAt - Date.now()) / 1000;
+      if (timer.fade && timer.mode === 'track') {
+        const song = player.state();
+        const video = findVideo();
+        if (!song.isAd && song.videoId === timer.videoId && Number.isFinite(video?.duration)) {
+          remaining = video.duration - video.currentTime;
+        }
+      }
+      if (!gain && remaining >= 30) return;
+      if (!gain) {
+        try {
+          setupAudio(findVideo(), true);
+          const graph = hostState.audio;
+          if (!graph) return;
+          if (graph.audioContext.state === 'suspended') graph.audioContext.resume().catch(() => {});
+          gain = graph.audioSource.gain;
+        } catch (_) { return; } // A timer must still pause without Web Audio.
+      }
+      const level = Math.max(0, Math.min(1, remaining / 30));
+      if (level === 1) {
+        gain.cancelScheduledValues?.(0);
+        gain.value = 1;
+        gain = null;
+      } else if (gain.setTargetAtTime) {
+        gain.setTargetAtTime(level, hostState.audio.audioContext.currentTime, 0.08);
+      } else gain.value = level;
+    };
+    document.addEventListener('timeupdate', event => {
+      if (timer.fade && event.target === findVideo()) updateFade();
+    }, true);
     const pause = () => {
       const video = findVideo();
       if (!video) return false;
@@ -266,6 +300,7 @@
       if (current.isAd || current.videoId !== timer.videoId) return;
       timer = { ...timer, mode: 'expired' };
       pause();
+      updateFade();
       report('sleep-timer-ended', { timerId: timer.id });
     }, true);
     return {
@@ -277,13 +312,15 @@
         } else {
           holdUntil = 0;
         }
+        updateFade();
       },
     };
   }
 
   // --- Shell API surface (hotkeys use player.* through eval) ------------
   async function refreshConfig() {
-    config = await invoke('get_config');
+    const result = await invoke('get_player_config');
+    config = result;
     if (!config.plugins || typeof config.plugins !== 'object') config.plugins = {};
     return config;
   }
@@ -336,10 +373,17 @@
   // last-activity timestamp (`window._lact`) fresh prevents the prompt
   // entirely (same approach as pear-desktop's renderer, MIT; the prompt
   // itself cannot be intercepted because it pauses the player first).
-  window._lact = Date.now();
-  setInterval(() => {
-    window._lact = Date.now();
-  }, 900_000);
+  let keepActiveTimer;
+  function setKeepActive(enabled) {
+    if (enabled && keepActiveTimer == null) {
+      window._lact = Date.now();
+      keepActiveTimer = setInterval(() => { window._lact = Date.now(); }, 900_000);
+    } else if (!enabled && keepActiveTimer != null) {
+      clearInterval(keepActiveTimer);
+      keepActiveTimer = null;
+    }
+  }
+  setKeepActive(config.keepActive !== false);
 
   // --- Plugin host ------------------------------------------------------
   //
@@ -354,6 +398,17 @@
   const startedPlugins = new Set();
   const apiNotified = new Set();
   const hostState = { api: null, audio: null };
+  let discreet = true;
+  let sessionRevision = 0;
+  function setDiscreet(enabled) {
+    sessionRevision++;
+    discreet = !!enabled;
+    if (discreet) cancelResume();
+    for (const id of activePlugins) {
+      try { pluginRegistry.get(id).onDiscreetChange?.(discreet); }
+      catch (_) { report('plugin-failed', { id }); }
+    }
+  }
   // Extensions keep this handle across navigation. Bind methods to the actual
   // element so replacing #movie_player doesn't require re-running UI hooks.
   const playerApi = new Proxy({}, {
@@ -432,8 +487,7 @@
   // Upstream pear-desktop always wires `AudioContext` +
   // `createMediaElementSource(video)` in its renderer core and dispatches
   // `ytmd:audio-can-play`. Mirlo only wires it when at least one enabled
-  // plugin declares `audio: true`, so default-off plugins never reroute
-  // audio (and a MediaElementSource is only ever created once per element).
+  // plugin declares `audio: true` or a requested timer fade is about to start.
   const audioWaiters = [];
   const mediaSources = new WeakMap();
   let connectedSource = null;
@@ -452,9 +506,9 @@
     for (const resolve of audioWaiters.splice(0)) resolve(hostState.audio);
   }
 
-  function setupAudio(video = findVideo()) {
+  function setupAudio(video = findVideo(), forTimer = false) {
     if (!hostState.audio) {
-      if (!video || !wantsAudio()) return;
+      if (!video || (!forTimer && !wantsAudio())) return;
       const audioContext = new AudioContext();
       // A stable unity-gain input keeps filters and analysis connected even
       // when YouTube replaces the underlying MediaElementAudioSourceNode.
@@ -601,25 +655,27 @@
     if (activePlugins.has(id)) return;
     const def = pluginRegistry.get(id);
     if (!def) return;
+    if (config.safeMode) return;
     activePlugins.add(id);
-    pluginContexts.set(id, makePluginContext(id));
-    pluginStyleDisposers.set(id, injectStyles(id, def.styles));
-    await domReady();
-    if (!activePlugins.has(id)) return;
-    Promise.resolve()
-      .then(() => (typeof def.start === 'function' ? def.start(pluginContexts.get(id)) : null))
-      .catch((err) => {
-        console.error(`[mirlo:${id}] start failed`, err);
-      })
-      .finally(() => {
-        // `#movie_player` can appear before DOMContentLoaded, so the API is
-        // announced only after this plugin's own start() has finished (its
-        // config is loaded by then).
-        startedPlugins.add(id);
-        setupAudio();
-        notifyPlayerApi(id);
-      });
-    console.log(`[mirlo] plugin started: ${id}`);
+    const context = makePluginContext(id);
+    pluginContexts.set(id, context);
+    try {
+      pluginStyleDisposers.set(id, injectStyles(id, def.styles));
+      await domReady();
+      if (pluginContexts.get(id) !== context) return;
+      await def.start?.(context);
+      if (pluginContexts.get(id) !== context) return;
+      // The API may arrive before DOMContentLoaded. Announce it only after
+      // the extension has successfully loaded its own configuration.
+      startedPlugins.add(id);
+      notifyPlayerApi(id);
+      console.log(`[mirlo] plugin started: ${id}`);
+    } catch (err) {
+      if (pluginContexts.get(id) !== context) return;
+      console.error(`[mirlo:${id}] start failed`, err);
+      report('plugin-failed', { id });
+      stopPlugin(id);
+    }
   }
 
   function stopPlugin(id) {
@@ -658,9 +714,13 @@
       const result = def.onPlayerApiReady(playerApi, pluginContexts.get(id));
       // Plugins may use async hooks (e.g. awaiting a DOM element).
       if (result && typeof result.catch === 'function') {
-        result.catch((err) => console.error(`[mirlo:${id}] onPlayerApiReady failed`, err));
+        result.catch((err) => {
+          report('plugin-failed', { id });
+          console.error(`[mirlo:${id}] onPlayerApiReady failed`, err);
+        });
       }
     } catch (err) {
+      report('plugin-failed', { id });
       console.error(`[mirlo:${id}] onPlayerApiReady failed`, err);
     }
   }
@@ -670,21 +730,24 @@
       if (pluginRegistry.has(id)) return;
       pluginRegistry.set(id, bindPlugin(def));
     },
-    init() {
-      const startEnabled = () => {
-        for (const [id] of pluginRegistry) {
-          if (isPluginEnabled(id)) startPlugin(id);
-        }
-      };
-      // The boot config is templated when the window is created; refresh from
-      // the shell so page reloads (and future settings changes) see the
-      // current plugin config without recreating the window. Falls back to
-      // the boot config when the shell is unreachable.
-      refreshConfig().then(startEnabled, (err) => {
-        console.warn('[mirlo] config refresh failed; using boot config', err);
-        startEnabled();
-      });
+    async init(register) {
+      // Decide before running even top-level extension code (including user CSS).
+      const revision = sessionRevision;
+      try {
+        await refreshConfig();
+        if (sessionRevision === revision) discreet = !!config.discreet;
+        setKeepActive(config.keepActive !== false);
+        if (config.safeMode) return;
+        boot.config = config;
+        register?.();
+        for (const [id] of pluginRegistry) if (isPluginEnabled(id)) startPlugin(id);
+        report('plugins-ready', {});
+      } catch (err) {
+        console.warn('[mirlo] could not initialize extensions', err);
+      }
     },
+    isDiscreet: () => discreet,
+    lyricsTiming: (videoId, offsetMs) => invoke('lyrics_timing', { videoId, offsetMs }),
     isEnabled: isPluginEnabled,
     enable: (id) => startPlugin(id),
     disable: (id) => stopPlugin(id),
@@ -724,6 +787,7 @@
     const { name, videoData } = normalizeVideoDataChange(a, b);
     if (!name) return;
     if (name === 'dataloaded') {
+      report('track-loaded', player.state());
       findVideo()?.dispatchEvent(new CustomEvent('ytmd:src-changed'));
     }
     document.dispatchEvent(
@@ -764,7 +828,13 @@
       video = v;
       lastSrc = null;
       lastTimeReport = -Infinity;
-      setupAudio(v);
+      try { setupAudio(v); }
+      catch (err) {
+        for (const id of activePlugins) {
+          if (pluginRegistry.get(id).audio) report('plugin-failed', { id });
+        }
+        console.warn('[mirlo] audio graph unavailable', err);
+      }
       document.dispatchEvent(new Event('mirlo:video-changed'));
     }
     attachPlayerApi(q('#movie_player'));
@@ -811,21 +881,16 @@
     async getConfig() {
       return refreshConfig();
     },
-    async setConfig(partial) {
-      const current = await refreshConfig();
-      config = await invoke('set_config', {
-        config: Object.assign({}, current, partial),
-      });
-      return config;
-    },
-    reload() {
-      return invoke('reload_player');
-    },
     openSettings() {
       return invoke('open_settings');
     },
-    restart() {
-      return invoke('restart_app');
+    setDiscreet,
+    setKeepActive,
+    applyEqualizer(settings) {
+      const eq = pluginRegistry.get('equalizer');
+      if (eq && activePlugins.has('equalizer') && settings?.enabled !== false) {
+        eq.onConfigChange({ ...eq.defaults, ...settings });
+      }
     },
     cancelResume,
     async resumePlayback(target) {
@@ -865,7 +930,10 @@
           }
           if (resumeCancelled || currentPlayer() !== el || currentId() !== target.videoId) return;
           if (target.paused) el.pauseVideo && el.pauseVideo();
-          else el.playVideo && el.playVideo();
+          else {
+            document.dispatchEvent(new Event('mirlo:resume-play'));
+            if (!resumeCancelled && currentId() === target.videoId) el.playVideo?.();
+          }
         } catch (err) {
           console.log('[mirlo] resumePlayback apply failed:', err);
         }
@@ -950,6 +1018,18 @@
       return { err: String(err) };
     }
   };
+
+  if (boot.sandboxFallback) domReady().then(() => {
+    const warning = document.createElement('div');
+    warning.setAttribute('role', 'alert');
+    warning.style.cssText = 'position:fixed;bottom:86px;left:12px;z-index:10000;background:#332719;color:#ffd592;padding:12px;border-radius:8px;font:14px system-ui';
+    warning.textContent = boot.language === 'es' ? 'Mirlo se está ejecutando sin aislamiento del reproductor. ' : 'Mirlo is running without renderer isolation. ';
+    const dismiss = document.createElement('button');
+    dismiss.textContent = boot.language === 'es' ? 'Cerrar' : 'Dismiss';
+    dismiss.addEventListener('click', () => warning.remove());
+    warning.appendChild(dismiss);
+    document.body.appendChild(warning);
+  });
 
   report('bridge-ready', {
     version: boot.version || null,

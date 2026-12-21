@@ -13,7 +13,7 @@
  *     change as intentional, so clicking a song plays it instead of pausing.
  */
 __MIRLO_PLUGINS__.register('disable-autoplay', {
-  defaults: { enabled: true, applyOnce: false },
+  defaults: { enabled: true, applyOnce: false, pauseOnStart: true },
 
   config: null,
   api: null,
@@ -26,14 +26,20 @@ __MIRLO_PLUGINS__.register('disable-autoplay', {
 
   onInput() {
     this.lastInputAt = Date.now();
+    this.armedUntil = 0;
   },
 
   eventListener(event) {
     if (event.detail.name !== 'dataloaded') return;
 
-    if (this.config?.applyOnce) {
-      document.removeEventListener('videodatachange', this.eventListener);
-    }
+    const id = this.api?.getVideoData?.()?.video_id;
+    if (id && this.lastId === id) return;
+    this.lastId = id;
+    const first = !this.seenFirst;
+    this.seenFirst = true;
+    this.armedUntil = 0;
+    if (this.config?.applyOnce) document.removeEventListener('videodatachange', this.eventListener);
+    if (first ? this.config?.pauseOnStart === false : this.config?.applyOnce) return;
 
     // Do not fight an explicit choice: a song the user just picked plays.
     if (this.userInitiated()) return;
@@ -47,11 +53,14 @@ __MIRLO_PLUGINS__.register('disable-autoplay', {
   playListener(event) {
     if (event.target !== __MIRLO_PLUGINS__.activeVideo()) return;
     if (Date.now() > this.armedUntil) return;
+    if (this.lastId && this.api?.getVideoData?.()?.video_id !== this.lastId) return;
     if (this.userInitiated()) return;
     if (typeof event.target?.pause === 'function') event.target.pause();
   },
 
   async start(ctx) {
+    this.seenFirst = false;
+    this.lastId = null;
     this.config = await ctx.getConfig();
   },
 
@@ -62,6 +71,7 @@ __MIRLO_PLUGINS__.register('disable-autoplay', {
     document.addEventListener('pointerdown', this.onInput, true);
     document.addEventListener('keydown', this.onInput, true);
     document.addEventListener('mirlo:user-intent', this.onInput);
+    document.addEventListener('mirlo:resume-play', this.onInput);
   },
 
   stop() {
@@ -70,6 +80,7 @@ __MIRLO_PLUGINS__.register('disable-autoplay', {
     document.removeEventListener('pointerdown', this.onInput, true);
     document.removeEventListener('keydown', this.onInput, true);
     document.removeEventListener('mirlo:user-intent', this.onInput);
+    document.removeEventListener('mirlo:resume-play', this.onInput);
   },
 
   onConfigChange(newConfig) {

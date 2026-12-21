@@ -4,6 +4,32 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
+### 0.1.14 — Added
+
+- Tray playback controls, optional track titles and timer status with cancellation.
+  Restore the previous play state, always restore paused or skip restoration.
+  Automatic pauses can apply at startup, between tracks or both.
+- Custom sleep timers from 1 to 1,440 minutes, ten-minute extensions and an
+  optional 30-second fade that preserves the saved volume.
+- A five-band equalizer with preamp, original-sound comparison and up to 16
+  named local profiles. Active EQ changes apply without a player reload.
+- Adjustable lyric size, per-song timing in quarter-second steps and optional
+  lookups only while the Mirlo lyrics panel is open.
+- Shortcut recording and individual defaults, a restart button, an inactivity
+  preference and a language choice for Mirlo (system, English or Spanish).
+- A discreet session suspends Discord, notifications, position saves and
+  optional lyric and segment requests. YouTube Music controls its own history.
+- Temporary recovery without extensions or custom CSS via Settings, the tray
+  or `--safe-mode`. Individual extensions can be reset separately.
+- Local diagnostics with a copyable summary, shortcut and extension failures,
+  and visible warnings when WebKit reports disabled renderer isolation.
+- The remote player receives a smaller configuration and can save only its
+  volume, caption language, video preference and current track's lyric timing.
+  Rust validates extension patches. Restart and reload are local actions.
+- Automated checks for Settings, the combined renderer, update decisions and
+  final Windows and Linux updater entries. The Windows memory tool supports
+  multiple timed samples of the same process tree.
+
 ### 0.1.14 — Fixed
 
 - Restoring a session stops on input, media controls or disabling resume.
@@ -22,7 +48,7 @@ Implemented changes by version. `[Unreleased]` is not included in published down
   `--settings` opens or focuses Settings in the running instance.
 - Automatic and manual saves preserve invalid configuration files before
   replacing them. The tray, offline screen and several player controls follow
-  the system language with Spanish and English labels.
+  the selected Mirlo language with Spanish and English labels.
 - Keyboard users can navigate the quality and caption menus. Changing captions
   leaves paused playback alone. Bulk ratings now require confirmation for a
   specific number of loaded tracks and keep the player's feedback visible.

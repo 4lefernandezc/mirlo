@@ -6,9 +6,9 @@
   "permissions": [
     "core:default",
     "allow-get-config",
-    "allow-set-config",
-    "allow-set-plugin-config",
-    "allow-get-path",
+    "allow-restart-app",
+    "allow-reset-plugin",
+    "allow-set-session-mode",
     "allow-get-plugin-manifest",
     "allow-get-settings-locale",
     "allow-get-settings-runtime",

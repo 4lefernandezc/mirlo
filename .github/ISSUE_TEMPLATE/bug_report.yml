@@ -16,6 +16,27 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: installation
+    attributes:
+      label: Installation
+      options:
+        - Windows installer (NSIS)
+        - Windows installer (MSI)
+        - Windows portable ZIP
+        - Linux AppImage
+        - Linux .deb
+        - Built from source
+        - Other or unknown
+  - type: dropdown
+    id: desktop
+    attributes:
+      label: Desktop session
+      options:
+        - Windows
+        - Linux X11
+        - Linux Wayland
+        - Other or unknown
+  - type: dropdown
     id: component
     attributes:
       label: Component
@@ -48,7 +69,10 @@ body:
     attributes:
       label: Environment
       description: |
-        Windows version and build, WebView2 runtime version, and memory usage
-        if relevant (run `tools/measure-memory.ps1` and paste the summary line).
+        Include the OS version and, if available, the local diagnostics summary
+        from Settings. Review it before posting. Omit account details, paths,
+        links and listening history. For Windows memory issues, include the
+        summary from `tools/measure-memory.ps1` and whether the player was
+        visible, hidden or paused.
     validations:
       required: false

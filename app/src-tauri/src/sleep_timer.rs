@@ -14,6 +14,7 @@ pub struct SleepTimer {
     id: u32,
     mode: Option<Mode>,
     pause_pending: bool,
+    fade: bool,
 }
 
 pub fn now_ms() -> u64 {
@@ -31,13 +32,29 @@ impl SleepTimer {
             None if self.pause_pending => ("expired", None, None),
             None => ("off", None, None),
         };
-        json!({"id": self.id, "mode": mode, "endsAt": ends_at, "videoId": video_id})
+        json!({"id": self.id, "mode": mode, "endsAt": ends_at, "videoId": video_id, "fade": self.fade && self.mode.is_some()})
     }
 
     pub fn set(&mut self, preset: &str, player: Option<&Value>, now: u64) -> Result<Value, String> {
+        self.set_with_fade(preset, player, now, false)
+    }
+
+    pub fn set_with_fade(
+        &mut self,
+        preset: &str,
+        player: Option<&Value>,
+        now: u64,
+        fade: bool,
+    ) -> Result<Value, String> {
         let mode = match preset {
             "off" => None,
-            "15" | "30" | "60" => {
+            "extend" => match self.mode {
+                Some(Mode::Deadline(at)) if at > now && at - now <= 1430 * 60_000 => Some(
+                    Mode::Deadline(at.checked_add(600_000).ok_or("Invalid timer deadline.")?),
+                ),
+                _ => return Err("Only running timers up to 1430 minutes can be extended.".into()),
+            },
+            value if value.parse::<u64>().is_ok_and(|n| (1..=1440).contains(&n)) => {
                 let minutes: u64 = preset.parse().map_err(|_| "Invalid timer duration.")?;
                 Some(Mode::Deadline(
                     now.checked_add(minutes * 60_000)
@@ -64,6 +81,9 @@ impl SleepTimer {
             .checked_add(1)
             .ok_or("Timer identifier exhausted.")?;
         self.mode = mode;
+        if preset != "extend" {
+            self.fade = fade && self.mode.is_some();
+        }
         self.pause_pending = false;
         Ok(self.snapshot())
     }
@@ -95,7 +115,7 @@ impl SleepTimer {
             }
         } else if matches!(
             kind,
-            "time-changed" | "video-src-changed" | "player-api-loaded"
+            "time-changed" | "video-src-changed" | "player-api-loaded" | "track-loaded"
         ) && data["isAd"] != true
         {
             if let (Some(Mode::Track(target)), Some(current)) =
@@ -118,6 +138,28 @@ mod tests {
 
     fn track() -> Value {
         json!({"videoId": "song", "duration": 180, "isAd": false})
+    }
+
+    #[test]
+    fn custom_deadlines_extend_from_the_original_time_and_keep_fade() {
+        let mut timer = SleepTimer::default();
+        let first = timer.set_with_fade("7", None, 1000, true).unwrap();
+        let later = timer.set("extend", None, 420_000).unwrap();
+        assert_eq!(later["endsAt"], 1_021_000);
+        assert_eq!(later["fade"], true);
+        assert_ne!(later["id"], first["id"]);
+        for bad in ["0", "1.5", "1441", "-5"] {
+            assert!(timer.set(bad, None, 0).is_err());
+        }
+        assert_eq!(timer.snapshot(), later);
+        assert!(timer.set("extend", None, 1_021_000).is_err());
+        assert!(timer.tick(1_021_000));
+        assert_eq!(timer.snapshot()["fade"], false);
+        timer.set("track", Some(&track()), 0).unwrap();
+        assert!(timer.set("extend", None, 0).is_err());
+        assert_eq!(timer.snapshot()["mode"], "track");
+        timer.set("1440", None, 0).unwrap();
+        assert!(timer.set("extend", None, 0).is_err());
     }
 
     #[test]

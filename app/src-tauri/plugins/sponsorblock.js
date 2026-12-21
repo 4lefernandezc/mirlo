@@ -91,6 +91,7 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
   async videoDataChangeListener(event) {
     if (event.detail.name !== 'dataloaded') return;
     this.resetSegments();
+    if (__MIRLO_PLUGINS__.isDiscreet()) return;
     const videoId = this.api?.getVideoData?.()?.video_id;
     if (!videoId) return;
     const request = new AbortController();
@@ -103,6 +104,7 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
   },
 
   timeUpdateListener(e) {
+    if (__MIRLO_PLUGINS__.isDiscreet()) return;
     if (this.trackId && this.trackId === this.api?.getVideoData?.()?.video_id) {
       const target = e.target;
 
@@ -137,6 +139,11 @@ __MIRLO_PLUGINS__.register('sponsorblock', {
 
   onConfigChange(newConfig) {
     this.config = newConfig;
+  },
+
+  onDiscreetChange(enabled) {
+    this.resetSegments();
+    if (!enabled && this.api) this.videoDataChangeListener({ detail: { name: 'dataloaded' } });
   },
 
   stop() {

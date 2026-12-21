@@ -19,7 +19,7 @@
  */
 __MIRLO_PLUGINS__.register('synced-lyrics', {
   // Mirlo default: enabled (lyrics panel + native Lyrics tab).
-  defaults: { enabled: true, showLyricsEvenIfInexact: false },
+  defaults: { enabled: true, showLyricsEvenIfInexact: false, onDemand: false, fontSize: 16 },
   styles: [
     `
 .mirlo-icon-button {
@@ -56,6 +56,11 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     transform: translateY(10px) scale(0.98);
   }
 }
+.mirlo-lyrics-controls { display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 10px;border-bottom:1px solid #303030; }
+.mirlo-lyrics-controls button { background:#282b31;color:inherit;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit; }
+.mirlo-lyrics-controls button:hover { background:#393f48; }
+.mirlo-lyrics-controls button:disabled { opacity:.45;cursor:default; }
+.mirlo-lyrics-controls output { min-width:68px;text-align:center;font-variant-numeric:tabular-nums; }
 .mirlo-lyrics-line {
   padding: 5px 10px;
   min-height: 1.2em;
@@ -110,6 +115,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   staleRetries: 0,
   hoverLock: false,
   requestToken: 0,
+  timingRevision: 0,
   nativeShelf: null,
   nativeContainers: null,
   nativeObserver: null,
@@ -235,13 +241,21 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   // LRCLib takes 1–6 s per search, so the raw responses are cached (and
   // in-flight requests shared) by query: the next queue track is prefetched
   // while the current one plays, and a repeated track costs nothing.
+  canSearch() {
+    return !__MIRLO_PLUGINS__.isDiscreet() &&
+      (!this.config?.onDemand || this.panel?.style.display === 'flex');
+  },
+
   cachedSearch(params) {
+    if (!this.canSearch()) return Promise.reject(new Error('Lyrics lookup suspended'));
     const key = params.toString();
     if (!this.searchCache.has(key)) {
       const request = this.requestSearch(params);
       this.searchCache.set(key, request);
       // Failures must not stick: the next attempt has to hit the network.
-      request.catch(() => this.searchCache.delete(key));
+      request.catch(() => {
+        if (this.searchCache.get(key) === request) this.searchCache.delete(key);
+      });
       if (this.searchCache.size > 30) this.searchCache.delete(this.searchCache.keys().next().value);
     }
     return this.searchCache.get(key);
@@ -253,14 +267,16 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
       // Descriptive client header LRCLib asks for; no version so it cannot go stale.
       'Lrclib-Client': 'Mirlo (https://github.com/4lefernandezc/mirlo)',
     };
+    const signal = this.requests.signal;
     let lastError = null;
     // LRCLib answers 503 "ServerOverloaded ... retry in a moment" under
     // load; retry briefly before giving up.
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+      if (signal.aborted || !this.canSearch()) throw new Error('Lyrics lookup suspended');
       try {
         const response = await fetch(`${baseUrl}/api/search?${params.toString()}`, {
-          headers: clientHeader,
+          headers: clientHeader, signal,
         });
         if (response.status === 503) {
           lastError = new Error('ServerOverloaded (503)');
@@ -271,6 +287,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
         }
         return await response.json();
       } catch (err) {
+        if (signal.aborted) throw err;
         lastError = err;
       }
     }
@@ -369,11 +386,11 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   // bridge): reading currentTime from a preloaded element desynchronises the
   // highlight, and seeking it does nothing audible.
   findVideo() {
-    return document.querySelector('#movie_player video') || document.querySelector('video');
+    return __MIRLO_PLUGINS__.activeVideo();
   },
 
   seekTo(timeInMs) {
-    const seconds = timeInMs / 1000;
+    const seconds = Math.max(0, (timeInMs + this.offsetMs) / 1000);
     // seekTo keeps the player UI (progress bar, queue) in sync; the raw
     // currentTime assignment is only the fallback.
     if (this.api && typeof this.api.seekTo === 'function') {
@@ -473,8 +490,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
       container.className = 'mirlo-native-lyrics';
       container.style.cssText =
         'white-space:pre-wrap;padding:0 0 12px;' +
-        `font-size:${computed.fontSize};font-family:${computed.fontFamily};` +
-        `line-height:${computed.lineHeight};`;
+        `font-size:${this.config.fontSize}px;font-family:${computed.fontFamily};line-height:1.6;`;
       container.addEventListener('mouseenter', () => (this.hoverLock = true));
       container.addEventListener('mouseleave', () => (this.hoverLock = false));
 
@@ -513,6 +529,42 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   },
 
   // --- UI ----------------------------------------------------------------
+  label(en, es) {
+    return __MIRLO_PLUGINS__.language === 'es' ? es : en;
+  },
+
+  showTiming() {
+    if (!this.offsetOutput) return;
+    this.offsetOutput.textContent = `${this.offsetMs > 0 ? '+' : ''}${(this.offsetMs / 1000).toFixed(2)} s`;
+    for (const control of this.offsetButtons) {
+      control.disabled = this.state !== 'ready' || !this.lines?.length || !this.trackId ||
+        this.savingOffset === this.requestToken || __MIRLO_PLUGINS__.isDiscreet();
+    }
+  },
+
+  async adjustTiming(delta) {
+    const id = this.trackId;
+    const token = this.requestToken;
+    if (this.savingOffset === token || !id || __MIRLO_PLUGINS__.isDiscreet()) return;
+    const ms = delta === 0 ? 0 : Math.max(-30000, Math.min(30000, this.offsetMs + delta));
+    this.savingOffset = token;
+    this.timingRevision++;
+    this.showTiming();
+    try {
+      const saved = await __MIRLO_PLUGINS__.lyricsTiming(id, ms);
+      if (this.requestToken === token && this.trackId === id && this.canSearch()) {
+        this.offsetMs = saved;
+        this.updateActive();
+      }
+    } catch (_) {
+      if (this.requestToken === token && this.trackId === id) document.querySelector('ytmusic-app')?.toastService?.show(
+        this.label('Could not save lyric timing.', 'No se pudo guardar el ajuste de la letra.'));
+    } finally {
+      if (this.savingOffset === token) this.savingOffset = null;
+      this.showTiming();
+    }
+  },
+
   buildPanel() {
     const panel = document.createElement('div');
     panel.id = 'mirlo-lyrics-panel';
@@ -529,11 +581,11 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     const title = document.createElement('div');
     title.id = 'mirlo-lyrics-title';
     title.style.cssText = 'flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-    title.textContent = 'Lyrics';
+    title.textContent = this.label('Lyrics', 'Letra');
 
     const close = document.createElement('button');
     close.textContent = '×';
-    close.title = 'Close lyrics';
+    close.title = this.label('Close lyrics', 'Cerrar letra');
     close.style.cssText =
       'background:none;border:none;color:#9aa0a6;font-size:20px;cursor:pointer;line-height:1;';
     close.addEventListener('click', () => this.togglePanel(false));
@@ -548,6 +600,28 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     body.addEventListener('mouseleave', () => (this.hoverLock = false));
 
     panel.appendChild(header);
+    const tools = document.createElement('div');
+    tools.className = 'mirlo-lyrics-controls';
+    this.offsetOutput = document.createElement('output');
+    this.offsetOutput.setAttribute('aria-live', 'polite');
+    this.offsetButtons = [];
+    for (const [delta, label, hint] of [
+      [-250, '−0.25', this.label('Show lyrics earlier', 'Adelantar la letra')],
+      [250, '+0.25', this.label('Show lyrics later', 'Retrasar la letra')],
+      [0, this.label('Reset', 'Restablecer'), this.label('Reset timing', 'Restablecer sincronización')],
+    ]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.title = hint;
+      button.setAttribute('aria-label', hint);
+      button.textContent = label;
+      button.addEventListener('click', () => this.adjustTiming(delta));
+      this.offsetButtons.push(button);
+      tools.appendChild(button);
+      if (delta < 0) tools.appendChild(this.offsetOutput);
+    }
+    panel.appendChild(tools);
+    body.style.fontSize = `${this.config.fontSize}px`;
     panel.appendChild(body);
     document.body.appendChild(panel);
     return panel;
@@ -560,8 +634,8 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     button.id = 'mirlo-lyrics-button';
     button.className = 'mirlo-icon-button';
     button.type = 'button';
-    button.setAttribute('aria-label', 'Lyrics');
-    button.setAttribute('title', 'Lyrics');
+    button.title = this.label('Lyrics', 'Letra');
+    button.setAttribute('aria-label', button.title);
 
     const svgNs = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(svgNs, 'svg');
@@ -582,7 +656,10 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     if (!this.panel) this.panel = this.buildPanel();
     const show = force !== undefined ? force : this.panel.style.display === 'none';
     this.panel.style.display = show ? 'flex' : 'none';
-    if (show) this.renderBody();
+    if (show) {
+      this.renderBody();
+      if (this.state === 'idle') this.fetchLyrics();
+    } else if (this.config.onDemand) this.suspendLookups();
   },
 
   setBody(message) {
@@ -600,17 +677,21 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     if (!body) return;
     body.textContent = '';
     this.lineElements = [];
-
+    this.showTiming();
+    if (__MIRLO_PLUGINS__.isDiscreet()) {
+      this.setBody(this.label('Lyrics lookup paused for this discreet session.', 'Consultas de letras en pausa durante la sesión discreta.'));
+      return;
+    }
     if (this.state === 'loading') {
-      this.setBody('Searching lyrics…');
+      this.setBody(this.label('Searching lyrics…', 'Buscando letra…'));
       return;
     }
     if (this.state === 'notfound') {
-      this.setBody('No lyrics found for this track.');
+      this.setBody(this.label('No lyrics found for this track.', 'No se encontró la letra de esta canción.'));
       return;
     }
     if (this.state === 'error') {
-      this.setBody('Lyrics provider error (retry later).');
+      this.setBody(this.label('Lyrics provider error (retry later).', 'Error al consultar la letra. Inténtalo más tarde.'));
       return;
     }
 
@@ -632,7 +713,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
       pre.textContent = this.plainLyrics;
       body.appendChild(pre);
     } else {
-      this.setBody('No lyrics found for this track.');
+      this.setBody(this.label('No lyrics found for this track.', 'No se encontró la letra de esta canción.'));
     }
   },
 
@@ -646,8 +727,8 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     ].filter((set) => set?.length);
     if (!sets.length) return;
 
-    const timeMs = video.currentTime * 1000;
-    let index = 0;
+    const timeMs = video.currentTime * 1000 - this.offsetMs;
+    let index = -1;
     for (let i = 0; i < this.lines.length; i++) {
       if (this.lines[i].timeInMs <= timeMs) index = i;
       else break;
@@ -703,6 +784,9 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     // tab into its suppressed state right away (no stale/plain flash).
     this.requestToken++;
     this.staleRetries = 0;
+    this.trackId = null;
+    this.offsetMs = 0;
+    if (!this.canSearch()) { this.suspendLookups(); return; }
     this.state = 'loading';
     this.removeNativeContainer();
     if (this.panel?.style.display === 'flex') this.renderBody();
@@ -711,7 +795,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
 
   async fetchLyrics() {
     const api = this.api;
-    if (!api) return;
+    if (!api || !this.canSearch()) return;
     const response = api.getPlayerResponse?.();
     const details = response?.videoDetails;
     const currentId = api.getVideoData?.()?.video_id;
@@ -748,6 +832,15 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     }
 
     const token = ++this.requestToken;
+    this.trackId = currentId || details.videoId;
+    this.offsetMs = 0;
+    const revision = this.timingRevision;
+    if (this.trackId) __MIRLO_PLUGINS__.lyricsTiming(this.trackId).then(ms => {
+      if (token !== this.requestToken || revision !== this.timingRevision || !this.canSearch()) return;
+      this.offsetMs = ms;
+      this.showTiming();
+      this.updateActive();
+    }).catch(() => {});
     this.state = 'loading';
     this.lines = null;
     this.plainLyrics = null;
@@ -773,8 +866,8 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
         if (this.lines?.length) this.lines = this.lines.map((l) => ({ ...l }));
       }
     } catch (err) {
-      console.log('[mirlo:synced-lyrics] fetch failed:', err);
       if (token !== this.requestToken) return;
+      console.log('[mirlo:synced-lyrics] fetch failed:', err);
       this.state = 'error';
       // One delayed re-attempt while the same track is still playing.
       this.retryTimer = setTimeout(() => {
@@ -799,6 +892,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   // Warms the cache with the queue track that follows the current one; the
   // queue DOM carries title and byline ("Artist • Album • Year").
   prefetchNext(title) {
+    if (this.config.onDemand || !this.canSearch()) return;
     const items = [...document.querySelectorAll('ytmusic-player-queue-item')];
     const songTitle = (item) => item.querySelector('.song-title')?.textContent?.trim();
     const index = items.findIndex((item) => songTitle(item) === title);
@@ -810,7 +904,28 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     this.cachedSearch(query).catch(() => {});
   },
 
+  suspendLookups() {
+    this.requestToken++;
+    this.requests?.abort();
+    this.requests = new AbortController();
+    this.searchCache.clear();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.state = 'idle';
+    this.lines = this.plainLyrics = this.trackId = null;
+    this.offsetMs = 0;
+    this.teardownNative();
+    if (this.panel?.style.display === 'flex') this.renderBody();
+  },
+
+  onDiscreetChange(enabled) {
+    this.suspendLookups();
+    if (!enabled && this.api) this.fetchLyrics();
+  },
+
   async start(ctx) {
+    this.offsetMs = 0;
+    this.requests = new AbortController();
     this.ctx = ctx;
     this.config = await ctx.getConfig();
     this.state = 'idle';
@@ -833,10 +948,8 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     // a listener bound to the old element silently stopped the sync. The
     // non-timeupdate events cover the paused/seek cases, where no timeupdate
     // fires at all.
-    document.addEventListener('timeupdate', this.timeUpdateListener, true);
-    for (const type of ['play', 'pause', 'seeked', 'loadedmetadata']) {
-      document.addEventListener(type, this.mediaEventListener, true);
-    }
+    this.subscriptions = ['timeupdate', 'play', 'pause', 'seeked', 'loadedmetadata'].map(type =>
+      __MIRLO_PLUGINS__.onVideoEvent(type, type === 'timeupdate' ? this.timeUpdateListener : this.mediaEventListener));
     this.attachNativeObserver();
     await this.fetchLyrics();
   },
@@ -847,10 +960,11 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
 
   stop() {
     document.removeEventListener('videodatachange', this.videoDataChangeListener);
-    document.removeEventListener('timeupdate', this.timeUpdateListener, true);
-    for (const type of ['play', 'pause', 'seeked', 'loadedmetadata']) {
-      document.removeEventListener(type, this.mediaEventListener, true);
-    }
+    this.requests?.abort();
+    this.searchCache.clear();
+    this.trackId = null;
+    this.api = null;
+    for (const off of this.subscriptions || []) off();
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;

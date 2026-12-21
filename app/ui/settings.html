@@ -30,14 +30,16 @@
         gap: 16px;
         border-bottom: 1px solid var(--card-border);
       }
-      header > div { flex: 1; }
+      header > div { flex: 1; min-width: 200px; }
+      header { position: sticky; top: 0; z-index: 1; background: var(--bg); padding-block: 14px; }
+      html { scroll-padding: 130px 0 95px; }
       h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.025em; }
       header p { margin: 4px 0 0; color: var(--muted); }
       main { max-width: 960px; margin: 0 auto; padding-bottom: 80px; }
       .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 28px; }
       .search { flex: 1; min-width: 220px; }
       h2 { font-size: 17px; font-weight: 600; margin: 28px 0 12px; }
-      article.plugin, .general {
+      .plugin, .general {
         background: var(--card);
         border: 1px solid var(--card-border);
         border-radius: 10px;
@@ -53,6 +55,8 @@
       label.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
       label.inline { flex-direction: row; align-items: center; gap: 10px; }
       .general > label { padding: 12px 0; border-bottom: 1px solid var(--card-border); }
+      .general > .field:not(.inline) { display:grid; grid-template-columns: 1fr minmax(195px, 53%); align-items:center; }
+      .general > .field:not(.inline) small { grid-column:1/-1; }
       .general > label:first-child { padding-top: 0; }
       .general > label:last-child { padding-bottom: 0; border-bottom: 0; }
       small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
@@ -73,10 +77,40 @@
       .countdown { display: block; margin-top: 12px; font-variant-numeric: tabular-nums; }
       button { background: #22262e; color: var(--text); border: 1px solid var(--card-border); border-radius: 6px; padding: 8px 14px; cursor: pointer; }
       button.primary { background: var(--accent); border-color: var(--accent); color: #1a1408; font-weight: 600; }
-      button:hover { border-color: var(--accent); }
+      button { transition: background-color .16s, border-color .16s; }
+      button:not(:disabled):hover { border-color: var(--accent); }
+      button:not(.primary):not(:disabled):hover { background-color: #2c323d; }
+      button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+      .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+      .actions button, .eq-bank button { padding:5px 10px; font-size:13px; }
+      .shortcut { display:flex; flex-direction:column; justify-content:space-between; gap:8px; }
+      .reset button { font-size:12px; padding:4px 8px; color:var(--muted); }
+      .reset button:first-child { border-color:transparent; background:transparent; }
+      .timer-actions label { min-width: 146px; }
+      .fade, .diagnostics textarea { margin-top:12px; }
+      .diagnostics summary { font-weight:600; cursor:pointer; }
+      .diagnostics textarea { line-height:1.65; margin-bottom:10px; font-size:13px; }
+      .warning { border-left:3px solid var(--accent); padding:8px 12px; background:#262117; margin-bottom:14px; }
+      .warning p { margin:4px 0; }
+      .eq-grid { display:grid; gap:12px; grid-template-columns:repeat(6, minmax(0,1fr)); margin:18px 0; }
+      .eq-band { display:grid; justify-items:center; gap:8px; font-size:13px; color:var(--muted); }
+      .eq-band:last-child { border-left:1px solid var(--card-border); }
+      .eq-band output { color:var(--text); font-variant-numeric:tabular-nums; }
+      .eq-band input { writing-mode:vertical-lr; direction:rtl; height:130px; width:28px; accent-color:var(--accent); cursor:pointer; }
+      .eq-bank { display:grid; grid-template-columns:minmax(130px,1fr) auto auto minmax(140px,1fr) auto; align-items:center; gap:8px; margin-top:16px; }
+      .eq-bank input, .eq-bank select { min-width:0; }
+      @media(max-width:820px) {
+        .eq-bank { grid-template-columns:1fr auto auto; }
+        .eq-bank input { grid-column:span 2; }
+        .head { gap:6px; }
+        .toolbar { gap:8px; }
+        .search { min-width:165px; }
+        header p { display:none; }
+        header > div { min-width:130px; }
+      }
       button:active { transform: translateY(1px); }
       :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-      :disabled { opacity: 0.55; cursor: wait; }
+      :disabled { opacity: 0.55; cursor: not-allowed; }
       footer {
         position: fixed;
         bottom: 0;
@@ -91,6 +125,8 @@
       footer[data-error="true"] { color: #ffb4ab; }
     </style>
     <script defer src="settings-i18n.js"></script>
+    <script defer src="settings-controls.js"></script>
+    <script defer src="equalizer.js"></script>
     <script defer src="settings.js"></script>
   </head>
   <body>
@@ -100,8 +136,10 @@
         <p data-i18n="Your preferences, saved on this device.">Your preferences, saved on this device.</p>
       </div>
       <button id="reload" class="primary" disabled data-i18n="Reload player">Reload player</button>
+      <button id="restart" hidden data-i18n="Restart Mirlo">Restart Mirlo</button>
     </header>
     <main>
+      <div id="notice"></div>
       <div class="toolbar">
         <label class="field search">
           <span data-i18n="Search settings">Search settings</span>

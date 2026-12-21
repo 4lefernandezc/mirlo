@@ -13,7 +13,21 @@ fn language(locale: &str) -> &'static str {
     }
 }
 
+static CHOICE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+pub fn initialize(preference: &str) {
+    CHOICE.get_or_init(|| match preference {
+        "en" => "en",
+        "es" => "es",
+        _ => system_language(),
+    });
+}
+
 pub fn settings_language() -> &'static str {
+    CHOICE.get().copied().unwrap_or_else(system_language)
+}
+
+fn system_language() -> &'static str {
     #[cfg(target_os = "windows")]
     {
         let mut name = [0u16; 85];

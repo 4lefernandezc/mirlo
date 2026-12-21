@@ -47,15 +47,25 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
-    pub fn report(&mut self, kind: &str, data: &Value) -> Option<PlaybackState> {
+    pub fn report(&mut self, kind: &str, data: &Value, remember: bool) -> Option<PlaybackState> {
+        if !remember {
+            self.resumable = None;
+        }
         match kind {
             "bridge-ready" => {
                 self.current = None;
                 return None;
             }
             "time-changed" | "play-or-paused" | "video-src-changed" | "player-api-loaded"
-            | "navigation" | "volume-changed" | "seeked" => self.current = Some(data.clone()),
+            | "navigation" | "volume-changed" | "seeked" | "track-loaded" => {
+                self.current = Some(data.clone())
+            }
             _ => return None, // Control messages never replace media snapshots.
+        }
+        // The tray and sleep timer still need the current track in a discreet
+        // session. Never build a resumable snapshot during that session.
+        if !remember {
+            return None;
         }
         let snapshot = from_player_state(data)?;
         self.resumable = Some(snapshot.clone());
@@ -168,16 +178,34 @@ mod tests {
     }
 
     #[test]
+    fn discreet_playback_keeps_the_track_timer_but_never_produces_a_save() {
+        let mut player = PlayerState::default();
+        let mut timer = crate::sleep_timer::SleepTimer::default();
+        let normal = json!({"videoId":"normal","time":23,"duration":90,"paused":true});
+        let private = json!({"videoId":"private","time":12,"duration":90,"paused":false});
+        assert!(player.report("track-loaded", &normal, true).is_some());
+        for kind in ["track-loaded", "time-changed", "play-or-paused", "seeked"] {
+            assert!(player.report(kind, &private, false).is_none());
+            assert!(player.resumable.is_none());
+        }
+        let snapshot = timer.set("track", player.current.as_ref(), 0).unwrap();
+        assert_eq!(snapshot["videoId"], "private");
+        assert!(player.report("resume-done", &private, true).is_none());
+        assert!(player.resumable.is_none());
+        assert!(player.report("time-changed", &normal, true).is_some());
+    }
+
+    #[test]
     fn control_reports_preserve_the_paused_song_and_timer_eligibility() {
         let mut player = PlayerState::default();
         let mut timer = crate::sleep_timer::SleepTimer::default();
         let song = json!({"videoId": "song", "time": 94, "paused": true, "duration": 210});
-        let saved = player.report("play-or-paused", &song).unwrap();
+        let saved = player.report("play-or-paused", &song, true).unwrap();
         assert_eq!(saved.position, 94.0);
         assert!(saved.paused);
         let ack = json!({"videoId": "song", "ok": true, "reason": "done"});
-        assert!(player.report("resume-done", &ack).is_none());
-        assert!(player.report("unknown", &song).is_none());
+        assert!(player.report("resume-done", &ack, true).is_none());
+        assert!(player.report("unknown", &song, true).is_none());
         assert_eq!(player.current.as_ref(), Some(&song));
         assert!(timer.set("track", player.current.as_ref(), 0).is_ok());
         for (kind, data) in [
@@ -191,7 +219,7 @@ mod tests {
             ),
             ("bridge-ready", json!({})),
         ] {
-            assert!(player.report(kind, &data).is_none());
+            assert!(player.report(kind, &data, true).is_none());
             assert!(timer.set("track", player.current.as_ref(), 0).is_err());
             assert_eq!(player.resumable.as_ref(), Some(&saved));
         }

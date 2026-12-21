@@ -129,8 +129,8 @@
     }
   }
 
-  // Apply before the first paint: the boot config is synchronous, unlike the
-  // async get_config in start(). `start()` re-applies the fresh config.
+  // Apply as soon as the host permits registration. In recovery mode the
+  // host skips this module altogether. start() refreshes the configuration.
   const boot = typeof window !== 'undefined' ? window.__MIRLO_BOOT__ : null;
   if (boot && boot.config && boot.config.plugins) {
     const raw = boot.config.plugins['user-theme'] || {};

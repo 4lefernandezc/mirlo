@@ -25,6 +25,9 @@ builds use system packages. No Node.js runtime is shipped.
 `app/src-tauri/src/lib.rs` creates the main window, shared application state,
 tray, global shortcuts and single-instance handler. Closing hides the player
 by default; tray Quit exits. Minimize-to-tray is separately configurable.
+The tray routes previous, play/pause and next through the same user-intent
+handling as keyboard controls. It displays a cancelable timer and, only when
+enabled, the current title. The worker caches native labels between changes.
 
 The data root resolves in this order:
 
@@ -53,11 +56,13 @@ Running assignments remain unchanged until restart. Settings compares the
 configured active bindings against those requested at process launch. The
 restart reminder survives player reloads and closing the Settings window.
 A competing application can claim a key after a successful check. Startup logs
-registration failures without stopping the player. Only local Settings patches
-can edit playback bindings. Full-config writes from the player preserve them.
+registration failures without stopping the player. Local Settings supports
+manual entry, key capture and restoration of each default. The language
+preference (system, Spanish or English) also takes effect on restart.
 
-Renderer extension saves also send and merge field patches. Automatic volume
-persistence writes only `savedVolume`, not a stale snapshot of shortcut options.
+`preferences.rs` validates extension patches against the manifest and checks
+the graphic EQ and profile schema. Unrelated hand-edited fields survive saves.
+Reset removes one extension's overrides and any associated lyric offsets.
 
 Playback state is mirrored at a throttled interval and flushed on exit/restart.
 The timer sees the current media including ads and ended tracks. The resume
@@ -67,7 +72,9 @@ clears stale timer eligibility until the page reports fresh media.
 
 Restoration uses the official player's router and checks the target before
 seeking or changing playback. It stops on trusted user input, shell media
-controls or disabling resume. Early cancellation also disarms later retries.
+controls, entering a discreet session or disabling resume. Early cancellation
+also disarms later retries. The startup policy can force the saved track to
+open paused while preserving its position.
 
 ## Bridge and permissions
 
@@ -77,11 +84,25 @@ player controls, reports metadata/playback state and hosts extensions.
 Active media resolves from `#movie_player video`, with a video-element fallback.
 
 Tauri commands must appear in both `build.rs` and the invoke handler.
-`capabilities/main.json` grants the remote player the configuration, state,
-path, reload/restart and open-Settings command surface.
-`capabilities/settings.json` is local-only and grants the Settings manifest,
-locale, platform and pending restart state, field-patch and timer controls.
-Those additional commands are unavailable to the remote player.
+`capabilities/main.json` limits the remote player to `get_player_config`,
+`set_plugin_config`, `lyrics_timing`, `report_player_state` and `open_settings`.
+The player receives extension options without global shortcuts or saved EQ
+profiles. It can patch `savedVolume`, `lastCaptionsCode` and `hideVideo` for
+their respective extensions. Lyric timing is scoped to the active non-ad
+track. The command rejects access in recovery and discreet modes.
+`capabilities/settings.json` grants the local window the full preferences,
+manifest, locale, runtime diagnostics, patches, resets, session modes, timers,
+reload and restart. There is no remote filesystem path command.
+
+`session.rs` keeps recovery and discreet mode in memory. Recovery skips the
+extension registration callback entirely, including theme CSS. Discreet mode
+clears any pending restore, suspends resume writes, prevents tray titles and
+suppresses Discord and notifications. The bridge aborts LRCLib and SponsorBlock
+requests and blocks further lookups until the session mode is cleared.
+Official history and SMTC/MPRIS remain independent. The local support summary
+uses fixed installation, desktop, engine, codec and isolation fields, shortcut
+counts and known action and extension names. It excludes player metadata,
+arbitrary errors, paths and URLs.
 
 Player reports drive native media status, notifications, playback persistence
 and timer synchronization. Renderer code never receives the updater signing key.
@@ -94,22 +115,26 @@ Twenty scripts under `app/src-tauri/plugins/` register with
 Configuration combines defaults with user overrides; styles use adopted
 stylesheets. UI controls are built with DOM APIs to work with Trusted Types.
 
-The bridge installs document event hooks and its inactivity interval once.
+The bridge installs document event hooks once and can turn the single
+inactivity interval on or off.
 Extensions can use `activeVideo()` and `onVideoEvent(type, handler)` to follow
 replacement video elements while ignoring preloads. The API handle follows
 the current player without re-running plugin UI hooks. SponsorBlock cancels
 earlier requests and checks request identity and track ID before using results.
 
 The host creates an AudioContext on demand when an enabled extension declares
-`audio: true`. Each video has a reusable media source. Only the active source
-feeds the shared unity-gain input returned by `audio()`. The bridge also emits
+`audio: true` or a timer fade starts. Each video has a reusable media source.
+Only the active source feeds the shared gain input returned by `audio()`. The bridge also emits
 `ytmd:audio-can-play`. Equalizer filters form one series path to the output.
 The silence analyser taps the input independently and stops polling on pause.
-Custom filters are configurable in JSON. Settings offers a bass-booster preset.
-The WebKitGTK integration test compares a synthetic PCM signal with the output
-of two neutral filters using an offline audio context.
+Graphic bands at 60, 230, 910, 3600 and 14000 Hz complement existing custom
+JSON filters and bass boost. EQ bypass restores the direct path. Local profiles
+store bands, preamp and bass boost. The WebKitGTK offline audio test measures
+a synthetic PCM signal with neutral filters, −6 dB preamp and bypass.
 
 Lyrics use LRCLib with retries, cached searches and next-track prefetching.
+On-demand mode limits queries to the open Mirlo panel and disables prefetch.
+Timing corrections apply to highlighting and seeking, in steps of 250 ms.
 Timed lyrics replace compatible native Lyrics descriptions and also appear in
 an overlay, with highlight/scroll/click-to-seek and reduced-motion support.
 Unavailable timed lyrics fall back to native/plain text.
@@ -130,10 +155,12 @@ there is no stream extraction or download pipeline.
 
 ## Sleep timer
 
-The native timer is session-only: 15/30/60-minute wall-clock deadline or the
+The session-only timer uses a 1–1440 minute wall-clock deadline or the
 loaded non-ad track ID. A one-second worker handles deadlines, including time
 spent suspended, and retries pause delivery until the renderer acknowledges it.
 It does not persist across app exits. Clock changes affect timed deadlines.
+Extensions of ten minutes retain the original fade choice. The optional
+30-second fade adjusts Web Audio gain independently of the volume preference.
 
 A capture-phase `ended` listener handles the active track; other media elements
 and identified ads are ignored. Changing songs cancels end-of-track mode.
@@ -148,8 +175,9 @@ errors and cancelled loads are not relabeled as offline.
 
 Linux normally enables WebKit's renderer sandbox. The AppImage probes bundled
 bubblewrap and explicitly disables the sandbox when required namespace/mount
-operations fail. **That fallback loses renderer isolation**, logs a warning and
-allows startup. `.deb`/source builds do not run the AppImage probe.
+operations fail. **That fallback loses renderer isolation**, logs a warning
+and displays a notice in the player and Settings. `.deb`/source builds do
+not run the AppImage probe.
 
 The updater checks the GitHub release manifest, verifies signatures against
 the embedded public key and installs only after confirmation. Linux uses GTK
@@ -163,9 +191,10 @@ includes [corresponding sources](linux-sources.md).
 - Upstream player DOM/API changes can affect extensions.
 - Native Linux GPU/PipeWire, signed-in session persistence and H.264 under the
   forced sandbox are not verified across supported hardware.
-- Linux Settings display/localization has startup checks, not full desktop
-  input or accessibility coverage. Timer tests do not establish real
-  15–60-minute waits, actual suspension or signed-in song/ad transitions.
+- WebKitGTK checks run with local fixtures for the combined renderer, audio
+  graph and Settings at 640 px. Desktop input, accessibility, long timed
+  waits, actual suspension and signed-in song/ad transitions have limited
+  coverage.
 - The shortcut editor's OS-conflict and key-routing behavior has no Linux
   desktop runtime verification.
 - The isolated GTK confirmation test does not install an update. An upgrade

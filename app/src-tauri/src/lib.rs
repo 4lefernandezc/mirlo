@@ -19,6 +19,8 @@ mod notifications;
 mod offline;
 mod playback;
 mod plugins;
+mod preferences;
+mod session;
 mod sleep_timer;
 mod updates;
 mod window_state;
@@ -41,6 +43,8 @@ const BRIDGE_JS: &str = include_str!("bridge.js");
 /// Shared shell state managed by Tauri.
 struct AppState {
     config: Mutex<Config>,
+    startup_language: String,
+    session: Mutex<session::Session>,
     startup_bindings: [String; 5],
     player: Mutex<playback::PlayerState>,
     /// Saved playback to apply once after launch.
@@ -111,7 +115,72 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
     let check_updates = MenuItem::with_id(app, "check-updates", check, true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", toggle, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings, &check_updates, &toggle, &quit])?;
+    let es = locale::settings_language() == "es";
+    let previous = MenuItem::with_id(
+        app,
+        "previous",
+        if es { "Anterior" } else { "Previous" },
+        true,
+        None::<&str>,
+    )?;
+    let playback = MenuItem::with_id(
+        app,
+        "play-pause",
+        if es { "Reproducir" } else { "Play" },
+        true,
+        None::<&str>,
+    )?;
+    let next = MenuItem::with_id(
+        app,
+        "next",
+        if es { "Siguiente" } else { "Next" },
+        true,
+        None::<&str>,
+    )?;
+    let timer = MenuItem::with_id(
+        app,
+        "cancel-timer",
+        if es {
+            "Sin temporizador"
+        } else {
+            "No timer running"
+        },
+        false,
+        None::<&str>,
+    )?;
+    let recovery = MenuItem::with_id(
+        app,
+        "recovery",
+        if es {
+            "Recargar sin extensiones"
+        } else {
+            "Reload without extensions"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &previous,
+            &playback,
+            &next,
+            &timer,
+            &sep,
+            &settings,
+            &recovery,
+            &check_updates,
+            &toggle,
+            &quit,
+        ],
+    )?;
+    app.manage(session::TrayStatus {
+        playback,
+        timer,
+        recovery,
+        last: Default::default(),
+    });
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .tooltip("Mirlo")
@@ -120,6 +189,20 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => open_settings_detached(app),
             "check-updates" => updates::check_now(app),
+            "cancel-timer" => {
+                let _ = set_sleep_timer(app.clone(), app.state::<AppState>(), "off".into(), None);
+            }
+            "recovery" => {
+                let safe = app.state::<AppState>().session.lock().is_ok_and(|s| s.safe);
+                if let Err(e) = change_mode(app, "safeMode", !safe) {
+                    log_error!("recovery: {e}");
+                }
+            }
+            id @ ("previous" | "play-pause" | "next") => {
+                if let Some(js) = session::action(id) {
+                    eval_in_player(app, js);
+                }
+            }
             "toggle" => toggle_main_window(app),
             "quit" => {
                 window_state::persist();
@@ -244,15 +327,15 @@ fn create_main_window(
     let boot = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "language": locale::settings_language(),
-        "config": config,
+        "config": {"adblock": config.adblock,"keepActive":config.keep_active},
+        "sandboxFallback":session::sandbox_fallback(),
     });
-    // Order: boot config → core bridge (defines the plugin host) → plugin
-    // modules (register themselves) → host init (starts enabled plugins).
+    // The host checks session mode before evaluating any extension code.
     if let Ok(root) = std::env::var("MIRLO_DEV_SRC") {
         log_info!("dev: reading renderer sources from {root}");
     }
     let script = format!(
-        "if (location.hostname === 'music.youtube.com') {{\nwindow.__MIRLO_BOOT__ = {boot};\n{core}\n{plugins}\nwindow.__MIRLO_PLUGINS__.init();\n}}",
+        "if (location.hostname === 'music.youtube.com') {{\nwindow.__MIRLO_BOOT__ = {boot};\n{core}\nwindow.__MIRLO_PLUGINS__.init(() => {{\n{plugins}\n}});\n}}",
         core = plugins::dev_read("src/bridge.js").unwrap_or_else(|| BRIDGE_JS.to_string()),
         plugins = plugins::combined_script(),
     );
@@ -334,15 +417,137 @@ fn get_settings_locale() -> &'static str {
 #[tauri::command]
 fn get_settings_runtime(state: tauri::State<'_, AppState>) -> Result<Value, String> {
     let config = state.config.lock().map_err(|_| "config lock poisoned")?;
+    let session = state.session.lock().map_err(|_| "session lock poisoned")?;
+    let restart_pending = state.startup_bindings != hotkeys::active_bindings(&config)
+        || state.startup_language != config.language;
+    let shortcuts = state
+        .startup_bindings
+        .iter()
+        .filter(|key| !key.is_empty())
+        .count();
     Ok(serde_json::json!({
         "windows": cfg!(windows),
-        "restartPending": state.startup_bindings != hotkeys::active_bindings(&config)
+        "restartPending": restart_pending,
+        "reloadPending": session.reload_pending,
+        "safeMode": session.safe,
+        "discreet": session.discreet,
+        "diagnostics": session.diagnostics(shortcuts)
     }))
+}
+
+fn change_mode(app: &AppHandle, mode: &str, enabled: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    match mode {
+        "discreet" => {
+            let config = state.config.lock().map_err(|_| "config lock poisoned")?;
+            {
+                let mut session = state.session.lock().map_err(|_| "session lock poisoned")?;
+                if session.discreet == enabled {
+                    return Ok(());
+                }
+                session.discreet = enabled;
+                if let Ok(mut player) = state.player.lock() {
+                    player.resumable = None;
+                }
+            }
+            if enabled {
+                if let Ok(mut target) = state.resume_target.lock() {
+                    *target = None;
+                }
+            }
+            eval_in_player(app, &format!("window.__mirlo?.setDiscreet({enabled})"));
+            discord::set_config(
+                config.discord_rpc && !enabled,
+                config.discord_client_id.clone(),
+            );
+        }
+        "safeMode" => {
+            let previous = {
+                let mut session = state.session.lock().map_err(|_| "session lock poisoned")?;
+                std::mem::replace(&mut session.safe, enabled)
+            };
+            if let Err(err) = reload_player(app.clone()) {
+                if let Ok(mut session) = state.session.lock() {
+                    session.safe = previous;
+                }
+                return Err(err);
+            }
+        }
+        _ => return Err("Unknown session option.".into()),
+    }
+    session::refresh_tray(app);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_session_mode(app: AppHandle, mode: String, enabled: bool) -> Result<(), String> {
+    change_mode(&app, &mode, enabled)
+}
+
+#[tauri::command]
+fn reset_plugin(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    plugin_id: String,
+) -> Result<Config, Value> {
+    let mut current = state.config.lock().map_err(|_| "config lock poisoned")?;
+    let next = current.reset_plugin(&plugin_id)?;
+    let result = store_config(&app, &mut current, next)?;
+    if let Ok(mut s) = state.session.lock() {
+        s.reload_pending = true;
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+fn lyrics_timing(
+    state: tauri::State<'_, AppState>,
+    video_id: String,
+    offset_ms: Option<i32>,
+) -> Result<i32, String> {
+    let mut config = state.config.lock().map_err(|_| "config lock poisoned")?;
+    let blocked = state
+        .session
+        .lock()
+        .map(|s| s.discreet || s.safe)
+        .unwrap_or(true);
+    let current = state.player.lock().ok().and_then(|p| p.current.clone());
+    let mut next = config.clone();
+    let ms = session::timing(&mut next, current.as_ref(), &video_id, offset_ms, blocked)?;
+    if offset_ms.is_some() {
+        config::save(&next)?;
+        *config = next;
+    }
+    Ok(ms)
+}
+
+#[tauri::command]
+fn get_player_config(state: tauri::State<'_, AppState>) -> Result<Value, String> {
+    let cfg = state.config.lock().map_err(|_| "config lock poisoned")?;
+    let session = state.session.lock().map_err(|_| "session lock poisoned")?;
+    Ok(cfg.for_player(session.discreet, session.safe))
 }
 
 fn store_config(app: &AppHandle, current: &mut Config, next: Config) -> Result<Config, Value> {
     hotkeys::check_changes(app, current, &next)?;
     config::save(&next)?;
+    let discreet = app
+        .state::<AppState>()
+        .session
+        .lock()
+        .map(|s| s.discreet)
+        .unwrap_or(true);
+    if current.plugins.get("equalizer") != next.plugins.get("equalizer") {
+        let settings = next.for_player(discreet, false);
+        let eq = &settings["plugins"]["equalizer"];
+        eval_in_player(app, &format!("window.__mirlo?.applyEqualizer({eq})"));
+    }
+    if current.keep_active != next.keep_active {
+        eval_in_player(
+            app,
+            &format!("window.__mirlo?.setKeepActive({})", next.keep_active),
+        );
+    }
     if current.resume_playback && !next.resume_playback {
         if let Ok(mut target) = app.state::<AppState>().resume_target.lock() {
             *target = None;
@@ -355,7 +560,10 @@ fn store_config(app: &AppHandle, current: &mut Config, next: Config) -> Result<C
     if current.discord_rpc != next.discord_rpc
         || current.discord_client_id != next.discord_client_id
     {
-        discord::set_config(next.discord_rpc, next.discord_client_id.clone());
+        discord::set_config(
+            next.discord_rpc && !discreet,
+            next.discord_client_id.clone(),
+        );
     }
     *current = next;
     Ok(current.clone())
@@ -371,8 +579,25 @@ fn patch_settings(
         .config
         .lock()
         .map_err(|_| "config lock poisoned".to_string())?;
+    let reload = patch["plugins"].as_object().is_some_and(|plugins| {
+        plugins.iter().any(|(id, opts)| {
+            opts.as_object().is_some_and(|fields| {
+                fields.keys().any(|key| match id.as_str() {
+                    "precise-volume" => key != "globalShortcuts",
+                    "equalizer" => key == "enabled",
+                    _ => true,
+                })
+            })
+        })
+    });
     let next = current.patched(patch)?;
-    store_config(&app, &mut current, next)
+    let result = store_config(&app, &mut current, next)?;
+    if reload {
+        if let Ok(mut session) = state.session.lock() {
+            session.reload_pending = true;
+        }
+    }
+    Ok(result)
 }
 
 fn sync_sleep_timer(app: &AppHandle, timer: &Value) {
@@ -396,6 +621,7 @@ fn set_sleep_timer(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     preset: String,
+    fade: Option<bool>,
 ) -> Result<Value, String> {
     let player = state
         .player
@@ -407,8 +633,14 @@ fn set_sleep_timer(
         .sleep_timer
         .lock()
         .map_err(|_| "timer lock poisoned")?
-        .set(&preset, player.as_ref(), sleep_timer::now_ms())?;
+        .set_with_fade(
+            &preset,
+            player.as_ref(),
+            sleep_timer::now_ms(),
+            fade.unwrap_or(false),
+        )?;
     sync_sleep_timer(&app, &snapshot);
+    session::refresh_tray(&app);
     Ok(snapshot)
 }
 
@@ -424,6 +656,7 @@ fn start_sleep_timer_worker(app: AppHandle) {
         if let Some(snapshot) = snapshot {
             sync_sleep_timer(&app, &snapshot);
         }
+        session::refresh_tray(&app);
     });
 }
 
@@ -437,43 +670,24 @@ fn get_config(state: tauri::State<'_, AppState>) -> Result<Config, String> {
 }
 
 #[tauri::command]
-fn set_config(
-    app: AppHandle,
-    state: tauri::State<'_, AppState>,
-    mut config: Config,
-) -> Result<Config, Value> {
-    let mut current = state
-        .config
-        .lock()
-        .map_err(|_| "config lock poisoned".to_string())?;
-    // Only local Settings patches may edit native playback bindings.
-    config.media_shortcuts = current.media_shortcuts.clone();
-    store_config(&app, &mut current, config)
-}
-
-#[tauri::command]
 fn set_plugin_config(
-    app: AppHandle,
     state: tauri::State<'_, AppState>,
     plugin_id: String,
     config: Value,
-) -> Result<Config, Value> {
-    let mut current = state
-        .config
+) -> Result<Value, String> {
+    let mut current = state.config.lock().map_err(|_| "config lock poisoned")?;
+    let (discreet, safe) = state
+        .session
         .lock()
-        .map_err(|_| "config lock poisoned".to_string())?;
-    let next = current.patched(serde_json::json!({"plugins": {plugin_id: config}}))?;
-    store_config(&app, &mut current, next)
-}
-
-#[tauri::command]
-fn get_path(kind: String) -> Result<String, String> {
-    let path = match kind.as_str() {
-        "config" => config::config_path(),
-        "profile" => config::profile_dir(),
-        other => return Err(format!("unknown path kind: {other}")),
-    };
-    Ok(path.to_string_lossy().into_owned())
+        .map(|s| (s.discreet, s.safe))
+        .map_err(|_| "session lock poisoned")?;
+    if safe {
+        return Err("Extensions are suspended.".into());
+    }
+    let next = current.player_patch(&plugin_id, config)?;
+    config::save(&next)?;
+    *current = next;
+    Ok(current.for_player(discreet, safe))
 }
 
 #[tauri::command]
@@ -483,6 +697,17 @@ fn report_player_state(
     kind: String,
     data: Value,
 ) {
+    if matches!(
+        kind.as_str(),
+        "bridge-ready" | "plugin-failed" | "plugins-ready"
+    ) {
+        if let Ok(mut session) = state.session.lock() {
+            session.report(&kind, &data);
+        }
+        if kind != "bridge-ready" {
+            return;
+        }
+    }
     let timer_snapshot = state.sleep_timer.lock().ok().and_then(|mut timer| {
         (timer.on_state(&kind, &data) || kind == "bridge-ready").then(|| timer.snapshot())
     });
@@ -517,7 +742,10 @@ fn report_player_state(
     }
     media_controls::on_player_state(&kind, &data);
     mpris::on_player_state(&kind, &data);
-    discord::on_player_state(&kind, &data);
+    let discreet = state.session.lock().map(|s| s.discreet).unwrap_or(true);
+    if !discreet {
+        discord::on_player_state(&kind, &data);
+    }
 
     // Track-change toast, only while enabled and the player is in the
     // background (the media flyout covers the focused case). The dedup
@@ -529,19 +757,20 @@ fn report_player_state(
             .lock()
             .map(|c| c.notifications)
             .unwrap_or(false);
-        notifications::on_track_change(&data, enabled && !player_is_focused(&app));
+        notifications::on_track_change(&data, enabled && !discreet && !player_is_focused(&app));
     }
 
     // Mirror the playback state to disk (throttled) so "continue where you
     // left off" survives even a hard kill; the close path writes the final
     // state.
-    let snapshot = state
-        .player
-        .lock()
-        .ok()
-        .and_then(|mut player| player.report(&kind, &data));
-    if let Some(playback_state) = snapshot {
-        if state.config.lock().is_ok_and(|c| c.resume_playback) {
+    let enabled = state.config.lock().is_ok_and(|c| c.resume_playback);
+    if let Ok(session) = state.session.lock() {
+        let snapshot = state
+            .player
+            .lock()
+            .ok()
+            .and_then(|mut player| player.report(&kind, &data, enabled && !session.discreet));
+        if let Some(playback_state) = snapshot {
             playback::save_throttled(&playback_state);
         }
     }
@@ -646,7 +875,10 @@ fn save_playback(app_state: &AppState) {
         .lock()
         .map(|c| c.resume_playback)
         .unwrap_or(false);
-    if !enabled {
+    let Ok(session) = app_state.session.lock() else {
+        return;
+    };
+    if !enabled || session.discreet {
         return;
     }
     let last = app_state
@@ -736,6 +968,9 @@ pub fn run() {
         // The single-instance plugin must be registered first: a second
         // launch focuses the existing window and exits.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|arg| arg == "--safe-mode") {
+                let _ = change_mode(app, "safeMode", true);
+            }
             if args.iter().any(|arg| arg == "--settings") {
                 open_settings_detached(app);
             } else {
@@ -753,6 +988,7 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let config = config::load();
+            locale::initialize(&config.language);
             adblock::set_enabled(config.adblock);
             discord::set_config(config.discord_rpc, config.discord_client_id.clone());
 
@@ -763,11 +999,14 @@ pub fn run() {
             // "Continue where you left off": seed the resume target before the
             // window loads (applied after bridge-ready settles).
             let resume_target = if config.resume_playback {
-                playback::load()
+                session::resume(&config, playback::load())
             } else {
                 None
             };
+            let session = session::Session::new(std::env::args().any(|a| a == "--safe-mode"));
             app.manage(AppState {
+                startup_language: config.language.clone(),
+                session: Mutex::new(session),
                 config: Mutex::new(config.clone()),
                 startup_bindings: hotkeys::active_bindings(&config),
                 player: Mutex::new(playback::PlayerState::default()),
@@ -780,7 +1019,10 @@ pub fn run() {
             create_main_window(app, &config, &config::profile_dir())?;
             start_sleep_timer_worker(handle.clone());
 
-            hotkeys::register(&handle, &config);
+            let failed = hotkeys::register(&handle, &config);
+            if let Ok(mut session) = handle.state::<AppState>().session.lock() {
+                session.failed_keys = failed;
+            }
             create_tray(app)?;
 
             // `mirlo.exe --settings` opens the settings window directly
@@ -804,9 +1046,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
-            set_config,
+            get_player_config,
             set_plugin_config,
-            get_path,
+            lyrics_timing,
+            reset_plugin,
+            set_session_mode,
             get_plugin_manifest,
             get_settings_locale,
             get_settings_runtime,

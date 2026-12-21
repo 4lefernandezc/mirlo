@@ -7,14 +7,10 @@
     "urls": ["https://music.youtube.com"]
   },
   "permissions": [
-    "core:default",
-    "allow-get-config",
-    "allow-set-config",
+    "allow-get-player-config",
     "allow-set-plugin-config",
-    "allow-get-path",
+    "allow-lyrics-timing",
     "allow-report-player-state",
-    "allow-reload-player",
-    "allow-open-settings",
-    "allow-restart-app"
+    "allow-open-settings"
   ]
 }

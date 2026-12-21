@@ -142,7 +142,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p assets
-          gh release download "${{ github.ref_name }}" --pattern "Mirlo_*" --dir assets
+          gh release download "$GITHUB_REF_NAME" --pattern "Mirlo_*" --pattern "latest.json" --dir assets
+          python3 -B tools/verify-updater.py assets "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
           cd assets
           sha256sum Mirlo_* > SHA256SUMS.txt
           cat SHA256SUMS.txt

@@ -10,9 +10,10 @@ includes WebKitGTK and its multimedia dependencies.
 **Latest release: 0.1.13 (Windows and Linux).** Includes localized, searchable Settings,
 the shortcut editor and sleep timer. See the [changelog](CHANGELOG.md).
 
-**Source: 0.1.14 (unreleased).** Includes playback restore, media event,
-audio processing, Settings and Linux update fixes. Users of 0.1.13 on
-Linux need to update manually to a build containing the GTK prompt.
+**Source: 0.1.14 (unreleased).** Adds tray playback controls, recovery without
+extensions, discreet sessions, local diagnostics, recordable shortcuts,
+adjustable lyrics and a five-band equalizer with profiles. Linux users on
+0.1.13 need to update manually to a build containing the GTK prompt.
 
 ## Install
 
@@ -46,15 +47,15 @@ Full instructions, checksums, dependencies and removal:
 - Media controls: SMTC on Windows and MPRIS on Linux.
 - Windows track-change notifications and Discord Rich Presence.
 - Optional ad blocking, **off by default**.
-- Resume the last track, position and play/pause state.
+- Resume the last track in pause or with the previous playback state.
 - Tray controls, configurable close/minimize behavior and saved window geometry.
 - Local connection-recovery screen with automatic retry.
 - Signed updates installed only after confirmation.
 
-Mirlo also includes system-language Settings (Spanish/English),
-categories, search, enabled-only filtering, reliable per-field saves,
-shortcut editing/conflict checks and a session-only sleep timer for
-15/30/60 minutes or the end of the current track.
+Settings supports Spanish and English, categories, search, enabled-only
+filtering, per-field saves and shortcut conflict checks. In 0.1.14 the
+session-only sleep timer accepts 1–1,440 minutes or the end of the current
+track, with an optional fade.
 
 ## Documentation
 

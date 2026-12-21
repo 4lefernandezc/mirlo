@@ -12,6 +12,12 @@ the root package entry in `Cargo.lock`. Released changes have a dated
 Build/test commands and prerequisites are in [app/README.md](../app/README.md).
 Packaging uses release builds with `MIRLO_DEV_SRC` unset.
 
+Before generating checksums, the workflow downloads the draft's `latest.json`
+and `Mirlo_*` assets. `tools/verify-updater.py` checks the tag version,
+Windows x64 NSIS and Linux x64 AppImage URLs, nonempty bundles and matching
+`.sig` text for both entries. This checks consistency with the draft files.
+The updater separately verifies each downloaded bundle using its public key.
+
 ## Signing
 
 The updater public key is embedded at `plugins.updater.pubkey` in

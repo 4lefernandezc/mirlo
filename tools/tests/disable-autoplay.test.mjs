@@ -88,3 +88,22 @@ test('stop removes every listener', () => {
   definition.stop();
   assert.equal(listeners.size, 0);
 });
+
+test('startup and automatic transitions can be controlled independently', () => {
+  const { definition, calls } = setup();
+  definition.config = { pauseOnStart: false, applyOnce: false };
+  let id = 'first';
+  definition.api.getVideoData = () => ({ video_id: id });
+  const loaded = () => definition.eventListener({ detail: { name: 'dataloaded' } });
+  loaded();
+  loaded();
+  assert.equal(calls.apiPause, 0);
+  id = 'second';
+  loaded();
+  loaded();
+  assert.equal(calls.apiPause, 1);
+  definition.onInput();
+  id = 'selected';
+  loaded();
+  assert.equal(calls.apiPause, 1);
+});

@@ -25,6 +25,9 @@ jobs:
       - name: Renderer tests
         working-directory: .
         run: node --test tools/tests/*.test.mjs
+      - name: Process tree and memory sampling
+        working-directory: .
+        run: ./tools/tests/measure-memory.test.ps1
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
@@ -54,9 +57,17 @@ jobs:
         run: |
           python3 tools/tests/test_linux_packaging.py
           python3 tools/tests/appimage-candidate/test_wrapper.py
+          python3 -B tools/tests/test_updater_manifest.py
       - name: WebKitGTK equalizer output
         working-directory: .
         run: WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a /usr/bin/python3 -B tools/tests/test_web_audio.py
+      - name: WebKitGTK Settings and combined renderer
+        working-directory: .
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          xvfb-run -a /usr/bin/python3 -B tools/tests/test_webkit_settings.py
+          xvfb-run -a /usr/bin/python3 -B tools/tests/test_webkit_player.py
       - name: Rust tests
         run: cargo test --lib
       - name: GTK update confirmation

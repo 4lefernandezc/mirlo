@@ -199,17 +199,14 @@ mod platform {
         let mut last_sent: Option<Value> = None;
 
         loop {
-            let wait = if enabled && client_id.is_empty() {
-                Duration::from_secs(30) // configured but no id: idle-poll
-            } else if conn.is_some() {
-                Duration::from_secs(5)
-            } else if enabled {
-                Duration::from_secs(10) // reconnect pacing
+            // No connection to reap while disabled/disconnected. Activity
+            // messages initiate reconnects, so there is no need to poll.
+            let message = if conn.is_some() {
+                rx.recv_timeout(Duration::from_secs(5))
             } else {
-                Duration::from_secs(30)
+                rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
-
-            match rx.recv_timeout(wait) {
+            match message {
                 Ok(Msg::Config {
                     enabled: new_enabled,
                     client_id: new_id,

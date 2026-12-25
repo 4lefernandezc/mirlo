@@ -5,6 +5,7 @@
 //! behavior and the tray icon. See `docs/architecture.md`.
 
 mod adblock;
+mod background;
 mod config;
 mod data_root;
 #[cfg(target_os = "windows")]
@@ -20,6 +21,7 @@ mod offline;
 mod playback;
 mod plugins;
 mod preferences;
+mod quick_settings;
 mod session;
 mod sleep_timer;
 mod updates;
@@ -33,7 +35,7 @@ use logging::{log_error, log_info};
 use serde_json::Value;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const MAIN_WINDOW: &str = "main";
 const SETTINGS_WINDOW: &str = "settings";
@@ -56,6 +58,7 @@ struct AppState {
     /// broken page cannot loop forever).
     resume_attempts: Mutex<u32>,
     sleep_timer: Mutex<sleep_timer::SleepTimer>,
+    background: background::Background,
 }
 
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -64,6 +67,7 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
 
 fn focus_main_window(app: &AppHandle) {
     if let Some(window) = main_window(app) {
+        app.state::<AppState>().background.hidden(false);
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -73,7 +77,9 @@ fn focus_main_window(app: &AppHandle) {
 fn toggle_main_window(app: &AppHandle) {
     if let Some(window) = main_window(app) {
         if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
+            if window.hide().is_ok() {
+                app.state::<AppState>().background.hidden(true);
+            }
         } else {
             focus_main_window(app);
         }
@@ -159,6 +165,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let (quick_menu, quick) = quick_settings::create(app, es)?;
     let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
@@ -168,6 +175,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
             &next,
             &timer,
             &sep,
+            &quick_menu,
             &settings,
             &recovery,
             &check_updates,
@@ -176,10 +184,11 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         ],
     )?;
     app.manage(session::TrayStatus {
+        quick,
         playback,
         timer,
         recovery,
-        last: Default::default(),
+        updates: Default::default(),
     });
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
@@ -188,6 +197,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => open_settings_detached(app),
+            id if id.starts_with("quick-") => quick_settings::handle(app, id),
             "check-updates" => updates::check_now(app),
             "cancel-timer" => {
                 let _ = set_sleep_timer(app.clone(), app.state::<AppState>(), "off".into(), None);
@@ -428,6 +438,7 @@ fn get_settings_runtime(state: tauri::State<'_, AppState>) -> Result<Value, Stri
     Ok(serde_json::json!({
         "windows": cfg!(windows),
         "restartPending": restart_pending,
+        "reduceBackgroundUsage": config.reduce_background_usage,
         "reloadPending": session.reload_pending,
         "safeMode": session.safe,
         "discreet": session.discreet,
@@ -475,7 +486,7 @@ fn change_mode(app: &AppHandle, mode: &str, enabled: bool) -> Result<(), String>
         }
         _ => return Err("Unknown session option.".into()),
     }
-    session::refresh_tray(app);
+    state.background.wake();
     Ok(())
 }
 
@@ -556,6 +567,10 @@ fn store_config(app: &AppHandle, current: &mut Config, next: Config) -> Result<C
     }
     if current.adblock != next.adblock {
         adblock::set_enabled(next.adblock);
+        eval_in_player(
+            app,
+            &format!("window.__mirlo?.setAdblock({})", next.adblock),
+        );
     }
     if current.discord_rpc != next.discord_rpc
         || current.discord_client_id != next.discord_client_id
@@ -564,6 +579,13 @@ fn store_config(app: &AppHandle, current: &mut Config, next: Config) -> Result<C
             next.discord_rpc && !discreet,
             next.discord_client_id.clone(),
         );
+    }
+    let background = &app.state::<AppState>().background;
+    if current.reduce_background_usage != next.reduce_background_usage {
+        background.enable(next.reduce_background_usage);
+    }
+    if current.tray_title != next.tray_title {
+        background.wake();
     }
     *current = next;
     Ok(current.clone())
@@ -601,6 +623,7 @@ fn patch_settings(
 }
 
 fn sync_sleep_timer(app: &AppHandle, timer: &Value) {
+    app.state::<AppState>().background.wake();
     eval_in_player(
         app,
         &format!("window.__mirlo?.sleepTimer.configure({timer})"),
@@ -640,24 +663,7 @@ fn set_sleep_timer(
             fade.unwrap_or(false),
         )?;
     sync_sleep_timer(&app, &snapshot);
-    session::refresh_tray(&app);
     Ok(snapshot)
-}
-
-fn start_sleep_timer_worker(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        let snapshot = app
-            .state::<AppState>()
-            .sleep_timer
-            .lock()
-            .ok()
-            .and_then(|mut timer| timer.tick(sleep_timer::now_ms()).then(|| timer.snapshot()));
-        if let Some(snapshot) = snapshot {
-            sync_sleep_timer(&app, &snapshot);
-        }
-        session::refresh_tray(&app);
-    });
 }
 
 #[tauri::command]
@@ -715,6 +721,7 @@ fn report_player_state(
         sync_sleep_timer(&app, &snapshot);
     }
     if kind.starts_with("sleep-timer-") {
+        state.background.wake();
         return;
     }
     match kind.as_str() {
@@ -765,11 +772,17 @@ fn report_player_state(
     // state.
     let enabled = state.config.lock().is_ok_and(|c| c.resume_playback);
     if let Ok(session) = state.session.lock() {
-        let snapshot = state
-            .player
-            .lock()
-            .ok()
-            .and_then(|mut player| player.report(&kind, &data, enabled && !session.discreet));
+        let snapshot = state.player.lock().ok().and_then(|mut player| {
+            let refresh = player.tray_changed(&kind, &data);
+            let snapshot = player.report(&kind, &data, enabled && !session.discreet);
+            state
+                .background
+                .playback(player.is_playing(), kind == "bridge-ready");
+            if refresh {
+                state.background.wake();
+            }
+            snapshot
+        });
         if let Some(playback_state) = snapshot {
             playback::save_throttled(&playback_state);
         }
@@ -839,11 +852,6 @@ fn report_player_state(
         let ms = data.get("ms").and_then(Value::as_u64).unwrap_or(0);
         log_info!("playback: resume finished (ok={ok}, reason={reason}, {ms} ms)");
     }
-
-    let _ = app.emit(
-        "player-state",
-        serde_json::json!({ "kind": kind, "data": data }),
-    );
 }
 
 #[tauri::command]
@@ -1004,7 +1012,9 @@ pub fn run() {
                 None
             };
             let session = session::Session::new(std::env::args().any(|a| a == "--safe-mode"));
+            let (background, wakeups) = background::Background::new(config.reduce_background_usage);
             app.manage(AppState {
+                background,
                 startup_language: config.language.clone(),
                 session: Mutex::new(session),
                 config: Mutex::new(config.clone()),
@@ -1017,13 +1027,13 @@ pub fn run() {
             });
 
             create_main_window(app, &config, &config::profile_dir())?;
-            start_sleep_timer_worker(handle.clone());
 
             let failed = hotkeys::register(&handle, &config);
             if let Ok(mut session) = handle.state::<AppState>().session.lock() {
                 session.failed_keys = failed;
             }
             create_tray(app)?;
+            background::start(handle.clone(), wakeups);
 
             // `mirlo.exe --settings` opens the settings window directly
             // (handy for testing and for shortcuts).
@@ -1069,12 +1079,19 @@ pub fn run() {
                 tauri::WindowEvent::Moved(_) if window.label() == MAIN_WINDOW => {
                     window_state::track(window);
                 }
+                // Some window managers restore focus without a size change.
+                tauri::WindowEvent::Focused(true) if window.label() == MAIN_WINDOW => {
+                    if let Some(state) = window.app_handle().try_state::<AppState>() {
+                        state.background.hidden(false);
+                    }
+                }
                 tauri::WindowEvent::Resized(_) if window.label() == MAIN_WINDOW => {
                     window_state::track(window);
                     // Minimize-to-tray: hide the window instead of leaving
                     // it in the taskbar (`focus_main_window` restores it
                     // from the tray / single-instance paths).
-                    if window_state::minimized_now(window).unwrap_or(false)
+                    let minimized = window_state::minimized_now(window).unwrap_or(false);
+                    if minimized
                         && window
                             .app_handle()
                             .state::<AppState>()
@@ -1084,6 +1101,11 @@ pub fn run() {
                             .unwrap_or(false)
                     {
                         let _ = window.hide();
+                    }
+                    if let Some(state) = window.app_handle().try_state::<AppState>() {
+                        state
+                            .background
+                            .hidden(minimized || !window.is_visible().unwrap_or(true));
                     }
                 }
                 _ => {}
@@ -1103,7 +1125,9 @@ pub fn run() {
                         // the tray menu (or `restart_app`), which persist
                         // everything explicitly.
                         api.prevent_close();
-                        let _ = window.hide();
+                        if window.hide().is_ok() {
+                            app_state.background.hidden(true);
+                        }
                     } else {
                         window_state::persist();
                         save_playback(&app_state);

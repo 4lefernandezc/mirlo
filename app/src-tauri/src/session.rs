@@ -139,14 +139,33 @@ pub fn timing(
 }
 
 pub struct TrayStatus {
+    pub quick: crate::quick_settings::Controls,
     pub playback: MenuItem<tauri::Wry>,
     pub timer: MenuItem<tauri::Wry>,
     pub recovery: MenuItem<tauri::Wry>,
-    pub last: std::sync::Mutex<Option<TrayLabels>>,
+    pub updates: std::sync::Mutex<TrayUpdates>,
+}
+
+#[derive(Default)]
+pub struct TrayUpdates {
+    applied: Option<TrayLabels>,
+    pending: Option<TrayLabels>,
+}
+
+impl TrayUpdates {
+    // A queued title can become private before the UI thread runs. Always
+    // replace the pending labels, even when returning to the applied state.
+    fn queue(&mut self, next: TrayLabels) -> bool {
+        if self.pending.is_none() && self.applied.as_ref() == Some(&next) {
+            return false;
+        }
+        self.pending.replace(next).is_none()
+    }
 }
 
 #[derive(PartialEq)]
-pub struct TrayLabels {
+struct TrayLabels {
+    quick: crate::quick_settings::Labels,
     playback: String,
     recovery: &'static str,
     timer: (String, bool),
@@ -234,7 +253,13 @@ pub fn refresh_tray(app: &AppHandle) {
     };
     let state = app.state::<AppState>();
     let es = locale::settings_language() == "es";
-    let title = state.config.lock().is_ok_and(|c| c.tray_title);
+    let Ok((title, savings)) = state
+        .config
+        .lock()
+        .map(|c| (c.tray_title, c.reduce_background_usage))
+    else {
+        return;
+    };
     let (discreet, safe) = state
         .session
         .lock()
@@ -256,6 +281,7 @@ pub fn refresh_tray(app: &AppHandle) {
         .map(|t| t.snapshot())
         .unwrap_or_default();
     let labels = TrayLabels {
+        quick: crate::quick_settings::labels(es, savings, discreet),
         playback,
         recovery,
         timer: timer_label(es, &snapshot, crate::sleep_timer::now_ms()),
@@ -263,20 +289,29 @@ pub fn refresh_tray(app: &AppHandle) {
     // Native menu getters also require a round trip to the UI thread. Avoid
     // polling them while idle, and never hold a lock across a menu call.
     if !tray
-        .last
+        .updates
         .lock()
-        .is_ok_and(|last| last.as_ref() != Some(&labels))
+        .is_ok_and(|mut updates| updates.queue(labels))
     {
         return;
     }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let tray = handle.state::<TrayStatus>();
-        let previous = match tray.last.lock() {
-            Ok(mut last) => last.take(),
-            Err(_) => return,
+        let Some((labels, previous)) = tray.updates.lock().ok().and_then(|mut updates| {
+            let labels = updates.pending.take()?;
+            Some((labels, updates.applied.take()))
+        }) else {
+            return;
         };
         let old = previous.as_ref();
+        if tray
+            .quick
+            .refresh(old.map(|p| &p.quick), &labels.quick)
+            .is_err()
+        {
+            return;
+        }
         if old.map(|p| &p.playback) != Some(&labels.playback)
             && tray.playback.set_text(&labels.playback).is_err()
         {
@@ -297,8 +332,8 @@ pub fn refresh_tray(app: &AppHandle) {
         {
             return;
         }
-        if let Ok(mut last) = tray.last.lock() {
-            *last = Some(labels);
+        if let Ok(mut updates) = tray.updates.lock() {
+            updates.applied = Some(labels);
         };
     });
 }
@@ -324,6 +359,30 @@ mod tests {
         );
         assert!(!timer_label(true, &json!({"mode":"off"}), 0).1);
     }
+    #[test]
+    fn discreet_mode_supersedes_queued_titles_before_the_menu_updates() {
+        let labels = |discreet| TrayLabels {
+            quick: crate::quick_settings::labels(false, true, discreet),
+            playback: playback_label(false, !discreet, Some(&json!({"title":"Private"}))),
+            recovery: "Reload",
+            timer: ("Cancel".into(), false),
+        };
+        let mut updates = TrayUpdates {
+            applied: Some(labels(true)),
+            pending: None,
+        };
+        assert!(!updates.queue(labels(true)));
+        assert!(updates.queue(labels(false)));
+        assert!(updates
+            .pending
+            .as_ref()
+            .unwrap()
+            .playback
+            .contains("Private"));
+        assert!(!updates.queue(labels(true)));
+        assert!(!updates.pending.unwrap().playback.contains("Private"));
+    }
+
     #[test]
     fn recovery_reload_keeps_pending_edits_until_extensions_run() {
         let mut session = Session::new(true);

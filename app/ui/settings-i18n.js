@@ -13,6 +13,8 @@ window.__MIRLO_SETTINGS_ES__ = {
   'Restore position in pause': 'Restaurar la posición en pausa',
   'Restore previous playback state': 'Restaurar el estado anterior',
   'Show the track title in the tray menu': 'Mostrar el título de la canción en la bandeja',
+  'Reduce background activity': 'Reducir actividad en segundo plano',
+  'After 30 seconds hidden or minimized with playback stopped, pause interface updates and free temporary resources.': 'Si la ventana lleva 30 segundos oculta o minimizada sin reproducir, pausa las actualizaciones de la interfaz y libera recursos temporales.',
   'Keep playing during inactivity': 'Seguir reproduciendo durante la inactividad',
   'Refreshes the player activity indicator every 15 minutes.': 'Actualiza el indicador de actividad del reproductor cada 15 minutos.',
   'Discreet session': 'Sesión discreta',

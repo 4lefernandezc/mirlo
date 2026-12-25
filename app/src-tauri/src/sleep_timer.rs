@@ -25,6 +25,10 @@ pub fn now_ms() -> u64 {
 }
 
 impl SleepTimer {
+    pub fn needs_tick(&self) -> bool {
+        matches!(self.mode, Some(Mode::Deadline(_))) || self.pause_pending
+    }
+
     pub fn snapshot(&self) -> Value {
         let (mode, ends_at, video_id) = match &self.mode {
             Some(Mode::Deadline(at)) => ("minutes", Some(*at), None),
@@ -135,6 +139,23 @@ impl SleepTimer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_only_runs_for_deadlines_and_unacknowledged_pauses() {
+        let mut timer = SleepTimer::default();
+        assert!(!timer.needs_tick());
+        timer.set("1", None, 1).unwrap();
+        assert!(timer.needs_tick());
+        timer.set("off", None, 1).unwrap();
+        assert!(!timer.needs_tick());
+        let state = timer.set("track", Some(&track()), 1).unwrap();
+        assert!(!timer.needs_tick());
+        let ack = json!({"timerId":state["id"]});
+        assert!(timer.on_state("sleep-timer-ended", &ack));
+        assert!(timer.needs_tick());
+        timer.on_state("sleep-timer-paused", &ack);
+        assert!(!timer.needs_tick());
+    }
 
     fn track() -> Value {
         json!({"videoId": "song", "duration": 180, "isAd": false})

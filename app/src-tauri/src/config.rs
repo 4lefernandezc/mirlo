@@ -70,6 +70,7 @@ pub struct Config {
     pub language: String,
     pub tray_title: bool,
     pub keep_active: bool,
+    pub reduce_background_usage: bool,
     /// Only tracks with an explicit correction, never exposed as a collection.
     pub lyric_offsets: BTreeMap<String, i32>,
     /// Per-plugin settings: `{ "<plugin-id>": { "enabled": bool, ...options } }`.
@@ -96,6 +97,7 @@ impl Default for Config {
             language: "system".into(),
             tray_title: false,
             keep_active: true,
+            reduce_background_usage: true,
             lyric_offsets: BTreeMap::new(),
             plugins: BTreeMap::new(),
         }
@@ -151,9 +153,18 @@ impl Config {
             .ok_or("settings patch must be an object")?;
         for (key, value) in fields {
             match key.as_str() {
-                "adblock" | "hotkeys_enabled" | "notifications" | "discord_rpc"
-                | "update_check" | "minimize_to_tray" | "close_to_tray" | "resume_playback"
-                | "resume_paused" | "tray_title" | "keep_active"
+                "adblock"
+                | "hotkeys_enabled"
+                | "notifications"
+                | "discord_rpc"
+                | "update_check"
+                | "minimize_to_tray"
+                | "close_to_tray"
+                | "resume_playback"
+                | "resume_paused"
+                | "tray_title"
+                | "keep_active"
+                | "reduce_background_usage"
                     if value.is_boolean() => {}
                 "language" if matches!(value.as_str(), Some("es" | "en" | "system")) => {}
                 "media_shortcuts"
@@ -308,6 +319,23 @@ pub fn ensure_stored(config: &Config) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_savings_is_live_local_and_backwards_compatible() {
+        let old: Config = serde_json::from_value(serde_json::json!({"version":4})).unwrap();
+        assert!(old.reduce_background_usage);
+        let off = old
+            .patched(serde_json::json!({"reduce_background_usage":false}))
+            .unwrap();
+        assert!(!off.reduce_background_usage);
+        assert!(off
+            .for_player(false, false)
+            .get("reduce_background_usage")
+            .is_none());
+        assert!(off
+            .patched(serde_json::json!({"reduce_background_usage":"false"}))
+            .is_err());
+    }
 
     #[test]
     fn automatic_saves_preserve_invalid_files_without_overwriting_previous_backups() {

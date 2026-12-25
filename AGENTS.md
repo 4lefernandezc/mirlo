@@ -9,6 +9,20 @@ and [user documentation](docs/user/settings.md).
 
 Current version: **0.1.14** (Windows and Linux).
 
+Unreleased changes on the stable codebase
+
+- The native tray offers quick settings for background savings, discreet
+  sessions and 15/30/60-minute timers. Full Settings remains a local WebView.
+- `background.rs` tracks playback and window state. After 30 seconds hidden
+  or minimized without playback, it pauses renderer discovery and lyrics
+  requests and asks supported WebView2 versions to reduce memory use.
+  Playback, showing the window and disabling savings restore normal operation.
+- Extension bodies run on first activation. Preserve the Settings manifest
+  defaults and the single restricted startup configuration read. Keep the
+  official player running and its media event listeners available in the tray.
+- See [Windows measurements](app/README.md#windows-measurements) for the
+  automated isolated-profile benchmark and CPU sampling.
+
 Version 0.1.14 additions:
 
 - Tray media controls, optional title and timer cancellation. Restoration can
@@ -93,6 +107,8 @@ on restart. Current verification limits are listed in
 app/ui/                      Embedded Settings and recovery pages
 app/src-tauri/src/lib.rs      Shell, commands, tray, windows and hotkeys
 app/src-tauri/src/bridge.js   Player bridge and extension host
+app/src-tauri/src/background.rs  Background policy, timer and tray worker
+app/src-tauri/src/quick_settings.rs  Native tray preferences and timer presets
 app/src-tauri/src/config.rs   Configuration defaults, patches and persistence
 app/src-tauri/src/preferences.rs  Extension field validation
 app/src-tauri/src/session.rs  Session modes, diagnostics, tray and lyric timing

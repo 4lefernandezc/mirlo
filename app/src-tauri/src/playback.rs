@@ -46,7 +46,39 @@ pub struct PlayerState {
     pub resumable: Option<PlaybackState>,
 }
 
+fn is_media_report(kind: &str) -> bool {
+    matches!(
+        kind,
+        "time-changed"
+            | "play-or-paused"
+            | "video-src-changed"
+            | "player-api-loaded"
+            | "navigation"
+            | "volume-changed"
+            | "seeked"
+            | "track-loaded"
+    )
+}
+
 impl PlayerState {
+    pub fn is_playing(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|v| v["paused"] == false && v["ended"] != true)
+    }
+
+    pub fn tray_changed(&self, kind: &str, data: &Value) -> bool {
+        if kind == "bridge-ready" {
+            return true;
+        }
+        is_media_report(kind)
+            && self.current.as_ref().map_or(true, |old| {
+                ["paused", "ended", "title", "isAd"]
+                    .iter()
+                    .any(|k| old[*k] != data[*k])
+            })
+    }
+
     pub fn report(&mut self, kind: &str, data: &Value, remember: bool) -> Option<PlaybackState> {
         if !remember {
             self.resumable = None;
@@ -56,10 +88,7 @@ impl PlayerState {
                 self.current = None;
                 return None;
             }
-            "time-changed" | "play-or-paused" | "video-src-changed" | "player-api-loaded"
-            | "navigation" | "volume-changed" | "seeked" | "track-loaded" => {
-                self.current = Some(data.clone())
-            }
+            _ if is_media_report(kind) => self.current = Some(data.clone()),
             _ => return None, // Control messages never replace media snapshots.
         }
         // The tray and sleep timer still need the current track in a discreet
@@ -142,6 +171,26 @@ pub fn load() -> Option<PlaybackState> {
 mod tests {
     use super::{from_player_state, PlaybackState, PlayerState};
     use serde_json::json;
+
+    #[test]
+    fn tray_tracks_status_and_metadata_without_polling_position() {
+        let mut state = PlayerState::default();
+        let mut song = serde_json::json!({"title":"One","time":1,"paused":false});
+        assert!(state.tray_changed("play-or-paused", &song));
+        state.report("play-or-paused", &song, false);
+        assert!(state.is_playing());
+        song["time"] = serde_json::json!(2);
+        assert!(!state.tray_changed("time-changed", &song));
+        song["ended"] = json!(true);
+        assert!(state.tray_changed("time-changed", &song));
+        state.report("time-changed", &song, false);
+        assert!(!state.is_playing());
+        song["title"] = json!("Two");
+        assert!(state.tray_changed("time-changed", &song));
+        assert!(!state.tray_changed("resume-done", &song));
+        state.report("bridge-ready", &song, false);
+        assert!(!state.is_playing());
+    }
 
     #[test]
     fn parses_a_full_payload() {

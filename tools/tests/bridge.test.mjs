@@ -12,6 +12,7 @@ const target = { videoId: 'saved', position: 94, paused: true };
 function load({ plugins = {}, onWait, audioContext, clock, language, session = {}, timing } = {}) {
   const reports = [], actions = [], links = [], intervals = [];
   let scan, now = 2000;
+  const counts = { reads:0, observations:0, disconnects:0, queries:0 };
   class Events {
     listeners = new Map();
     addEventListener(type, fn, options) {
@@ -51,8 +52,10 @@ function load({ plugins = {}, onWait, audioContext, clock, language, session = {
   const state = { api: makeApi('saved'), video: new Video('A') };
   const preloaded = new Video('preloaded');
   const document = Object.assign(new Events(), {
+    adoptedStyleSheets: [],
     body: { appendChild() {} },
     querySelector(s) {
+      counts.queries++;
       if (s === '#movie_player') return state.api;
       if (s === '#movie_player video') return state.video;
       return s === 'video' ? preloaded : null;
@@ -63,7 +66,8 @@ function load({ plugins = {}, onWait, audioContext, clock, language, session = {
     __MIRLO_BOOT__: { language },
     fetch: async () => ({}),
     __TAURI_INTERNALS__: { async invoke(cmd, args) {
-      if (cmd === 'get_player_config') return { plugins, ...session };
+      if (cmd === 'get_player_config') { counts.reads++; return { plugins, ...session }; }
+      if (cmd === 'set_plugin_config') return { plugins: { ...plugins, [args.pluginId]: args.config }, ...session };
       if (cmd === 'lyrics_timing') return timing?.(args) ?? 0;
       if (cmd === 'report_player_state') reports.push(args);
     } },
@@ -72,7 +76,8 @@ function load({ plugins = {}, onWait, audioContext, clock, language, session = {
     window, document, console: { log() {}, warn() {}, error: console.error },
     location: { href: 'https://music.youtube.com/' }, XMLHttpRequest: class {},
     EventTarget: Events, Event, CustomEvent: Event, HTMLVideoElement: Video,
-    MutationObserver: class { constructor(fn) { scan = fn; } observe() {} },
+    MutationObserver: class { constructor(fn) { scan = fn; } observe() { counts.observations++; } disconnect() { counts.disconnects++; } },
+    CSSStyleSheet: class { replaceSync(text) { this.text = text; } },
     AudioContext: audioContext, AbortController, URLSearchParams, performance: { now: () => now },
     setInterval(fn, ms) { intervals.push(ms); },
     setTimeout(fn, ms) { now += ms; onWait?.(ms, state, document, window.__mirlo); fn(); },
@@ -88,7 +93,7 @@ function load({ plugins = {}, onWait, audioContext, clock, language, session = {
     await settle();
   };
   const messages = (kind) => reports.filter(r => r.kind === kind).map(r => r.data);
-  return { state, window, document, intervals, actions, links, messages, start, host, scan,
+  return { state, window, document, intervals, actions, links, messages, start, host, scan, counts,
     bridge: window.__mirlo, Events, Event, Video, preloaded, makeApi };
 }
 
@@ -588,4 +593,139 @@ test('a failed start cleans up without running player hooks and allows another a
   assert.equal(messages('plugin-failed').length, 1);
   await host.enable('navigation');
   assert.equal(ready, 1);
+});
+
+test('only enabled extension modules execute and their startup shares one config read', async () => {
+  const {host,counts,window,bridge} = load({plugins:{disabled:{enabled:false},forced:{enabled:true}}});
+  const loaded = [], started = [];
+  const factory = id => () => {
+    loaded.push(id);
+    host.register(id, {defaults:{enabled:true}, async start(ctx) {
+      const options = await ctx.getConfig();
+      started.push([id,options.enabled]);
+    }});
+  };
+  await host.init(() => {
+    host.define('default',true,factory('default'));
+    host.define('forced',false,factory('forced'));
+    host.define('disabled',true,factory('disabled'));
+  });
+  await settle();
+  assert.deepEqual(loaded,['default','forced']);
+  assert.deepEqual(started,[['default',true],['forced',true]]);
+  assert.ok(host.ids().includes('disabled'));
+  await host.enable('disabled');
+  await host.enable('disabled');
+  assert.deepEqual(loaded,['default','forced','disabled']);
+  for (let i=0; i<80; ++i) await window.fetch('https://example.invalid/');
+  assert.equal(counts.reads,1);
+  bridge.setAdblock(true);
+  await assert.rejects(window.fetch('https://doubleclick.net/'),/blocked/);
+  bridge.setAdblock(false);
+  await window.fetch('https://doubleclick.net/');
+  assert.equal(counts.reads,1);
+});
+
+test('repeated extension activation releases its sheets and preserves other styles', async () => {
+  const {host,document} = load();
+  const siteStyle = {};
+  document.adoptedStyleSheets.push(siteStyle);
+  let registrations = 0;
+  await host.init(() => {
+    host.define('optional', false, () => {
+      registrations++;
+      host.register('optional', {styles:['a {}','b {}']});
+    });
+    host.register('another', {styles:['body {}']});
+  });
+  await host.enable('another');
+  const otherStyle = document.adoptedStyleSheets[1];
+  assert.equal(otherStyle.text, 'body {}');
+  assert.equal(registrations, 0);
+  for (let i = 0; i < 20; ++i) {
+    await host.enable('optional');
+    assert.equal(document.adoptedStyleSheets.length, 4);
+    host.disable('optional');
+    assert.equal(document.adoptedStyleSheets.length, 2);
+    assert.equal(document.adoptedStyleSheets[0], siteStyle);
+    assert.equal(document.adoptedStyleSheets[1], otherStyle);
+  }
+  assert.equal(registrations, 1);
+});
+
+test('a pending configuration read cannot roll back a newer shell ad blocking change',async () => {
+  const {bridge,window}=load();
+  const read = bridge.getConfig();
+  bridge.setAdblock(true);
+  await read;
+  await assert.rejects(window.fetch('https://doubleclick.net/'),/blocked/);
+});
+
+test('an extension save in flight preserves a newer ad blocking toggle', async () => {
+  const {host,bridge,window} = load({session:{adblock:false}});
+  let context;
+  host.register('test-save', {start(ctx) { context = ctx; }});
+  await host.enable('test-save');
+  const save = context.setConfig({value: 42});
+  bridge.setAdblock(true);
+  assert.equal((await save).value, 42);
+  await assert.rejects(window.fetch('https://doubleclick.net/'), /blocked/);
+});
+
+test('idle discovery coalesces bursts, releases timers and reconnects on active playback',async () => {
+  const intervals=new Map(), pending=new Map();
+  let seq=0;
+  const {counts,state,scan,host,bridge,Video,preloaded,messages}=load({clock:{
+    setInterval(fn,ms) { intervals.set(++seq,ms); return seq; },
+    clearInterval(id) { intervals.delete(id); },
+    setTimeout(fn,ms) { assert.equal(ms,100); pending.set(++seq,fn); return seq; },
+    clearTimeout(id) { pending.delete(id); },
+  }});
+  const transitions=[];
+  host.register('test-idle',{onIdleChange(idle){ transitions.push(idle); }});
+  await host.enable('test-idle');
+  scan();
+  const queries = counts.queries;
+  for (let i=0;i<500;i++) scan([{}]);
+  assert.equal(pending.size,1);
+  assert.equal(counts.queries,queries);
+  const [id,run]=pending.entries().next().value;
+  pending.delete(id);
+  run();
+  assert.ok(counts.queries > queries);
+  scan([{}]);
+  bridge.setIdle(true);
+  bridge.setIdle(true);
+  assert.equal(counts.disconnects,1);
+  assert.equal(pending.size,0);
+  const running=()=>[...intervals.values()].filter(n=>n===10_000).length;
+  assert.equal(running(),0);
+  assert.equal(intervals.size,0);
+  bridge.setKeepActive(true);
+  assert.equal(intervals.size,0);
+  preloaded.fire('play');
+  assert.equal(running(),0);
+  state.video=new Video('replacement');
+  state.video.paused=false;
+  state.video.fire('play');
+  assert.equal(running(),1);
+  assert.ok([...intervals.values()].includes(900_000));
+  assert.equal(messages('play-or-paused').at(-1).src,'replacement');
+  bridge.setIdle(true);
+  assert.deepEqual(transitions,[true,false]);
+  state.video.paused=true;
+  for (let i=0;i<25;i++) {
+    bridge.setIdle(true);
+    bridge.setIdle(false);
+    bridge.setIdle(false);
+    assert.equal(running(),1);
+  }
+  assert.equal(counts.observations,counts.disconnects+1);
+  bridge.setIdle(true);
+  bridge.setKeepActive(false);
+  bridge.setIdle(false);
+  assert.deepEqual([...intervals.values()],[10_000]);
+  state.video.ended=true;
+  state.video.fire('ended');
+  assert.equal(messages('play-or-paused').at(-1).ended,true);
 });

@@ -109,13 +109,63 @@ Edit configuration by hand only while the app is fully closed.
 default. Use a separate `MIRLO_DATA_DIR` for test profiles. Do not publish logs
 or captures without checking for account details, playback metadata and paths.
 
-For Windows memory comparisons, start Mirlo with an isolated profile, set
+## Windows measurements
+
+From the repository root, use PowerShell 7.4 or later and a debug build.
+Exit Mirlo in the tray first. The benchmark starts the executable directly
+with a new temporary profile for each run. It loads the official home page
+without signing in or starting playback. It disables update checks, global
+hotkeys, notifications and Discord. It clears `MIRLO_DEV_SRC` and
+`MIRLO_DEBUG_PORT` for child processes. Leave the test window alone.
+
+```powershell
+./tools/benchmark-idle.ps1 -Rounds 2
+./tools/benchmark-idle.ps1 -BaselinePath "$env:TEMP\mirlo-baseline.exe" -Rounds 2 -Extended
+```
+
+The default executable is `$env:TEMP\mirlo-target\debug\mirlo.exe`.
+`-ExePath` overrides it. Supply an existing comparison binary with
+`-BaselinePath` to alternate run order. A run takes about 85 seconds per
+binary. `-Extended` adds 65 seconds. Each current build must enter savings
+and leave it when the benchmark restores the same window via a second launch.
+
+- `BridgeMs` measures time to the first bridge-ready log entry. The home
+  page may still be loading.
+- `VisibleMiB` and `HiddenMiB` sum private working sets across the app and
+  its descendants 25 seconds after bridge startup and 55 seconds after
+  hiding. Extended runs also sample after 120 seconds in the tray.
+- CPU values are percentages of one logical core during seconds 15–25
+  visible and 40–55 hidden. Extended runs add seconds 90–120 hidden.
+  Only processes present at both ends of an interval count toward CPU.
+  Browser version, page content and system load affect the results.
+
+For other scenarios, start Mirlo with an isolated profile, set
 up the scenario and attach the sampler. Repeat with `Hidden` and `Paused`.
 The scenario labels the measurements and leaves playback under your control.
+Use `-ProcessId` to attach to a single instance or `-SampleSeconds` to supply
+a schedule in seconds. The first sample has no CPU value. Sampling stops
+if a measured root process ID is reused.
 
 ```powershell
 ./tools/measure-memory.ps1 -ProcessName mirlo -Scenario Visible -SampleMinutes 5,30,60 -PassThru
 ```
+
+### Windows idle measurements
+
+One paired `-Extended` run compared debug builds of 0.1.14 (`171a8e0`) and
+the version with background savings enabled. Both loaded the official home
+page in fresh profiles on the same Windows machine, with playback stopped.
+
+| Scenario | 0.1.14 private MiB | Savings enabled private MiB | 0.1.14 CPU | Savings enabled CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Visible at 25 s | 399.2 | 398.3 | 1.88% | 1.25% |
+| In tray at 55 s | 276.4 | 163.7 | 1.04% | 1.98% |
+| In tray at 120 s | 272.8 | 64.6 | 0.78% | 2.03% |
+
+The hidden window used less resident memory and more CPU in this run.
+Percentages refer to one logical core. These measurements cover a signed-out,
+idle Windows session only. They do not establish performance during playback,
+battery life, startup speed or Linux memory use.
 
 ## Checks
 

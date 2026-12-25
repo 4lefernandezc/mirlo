@@ -7,6 +7,9 @@ const bridge = readFileSync(new URL('../../app/src-tauri/src/bridge.js', import.
 const start = bridge.indexOf('  function makePluginContext(id)');
 const end = bridge.indexOf('\n  function ', start + 10);
 assert(start >= 0 && end > start);
+const refresh = bridge.indexOf('  async function refreshConfig(');
+const refreshEnd = bridge.indexOf('\n  }', refresh) + 4;
+assert(refresh >= 0 && refreshEnd > refresh);
 
 test('plugin contexts send only changed fields and adopt the latest shell configuration', async () => {
   const calls = [];
@@ -20,7 +23,8 @@ test('plugin contexts send only changed fields and adopt the latest shell config
       enabled: true, globalShortcuts: {volumeUp: 'Ctrl+Alt+ArrowUp'}, savedVolume: 37
     }}};
     const effectivePluginConfig = (id) => config.plugins[id];
-    const refreshConfig = async () => {};
+    let adblockRevision = 0;
+    ${bridge.slice(refresh, refreshEnd)}
     const pluginRegistry = new Map();
     const isPluginEnabled = () => true;
     ${bridge.slice(start, end)}

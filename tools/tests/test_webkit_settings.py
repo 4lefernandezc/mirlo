@@ -22,7 +22,7 @@ def settings_page():
                         re.findall(r'<script defer src="([^"]+)"', (UI / "settings.html").read_text(encoding="utf-8")))
     setup = """
 window.onerror = message => { document.title = 'Failed ' + message; };
-const settings = {plugins: {}};
+const settings = {plugins: {}, reduce_background_usage:true};
 window.__TAURI_INTERNALS__ = {
   async invoke(cmd,args) {
     if (cmd === 'get_settings_locale') return 'es';
@@ -63,6 +63,7 @@ window.__TAURI_INTERNALS__ = {
   check(document.documentElement.scrollWidth <= innerWidth, 'reset overflow');
   el('cancel-reset-equalizer').click();
   check(!warning.offsetWidth && slider.value === '2.5', 'reset canceled');
+  check(el('reduce_background_usage').checked, 'background preference');
   el('timer-preset').value = 'custom';
   el('timer-preset').dispatchEvent(new Event('change'));
   check(el('timer-custom').offsetWidth > 0, 'custom timer');

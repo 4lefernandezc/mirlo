@@ -1,7 +1,7 @@
 # Architecture
 
-This describes the 0.1.14 source, including playback recovery, the extension
-host, Settings, local storage and the sleep timer.
+This describes the current source tree. See the [changelog](../CHANGELOG.md)
+for changes since the latest published version.
 
 ## Components
 
@@ -27,7 +27,11 @@ tray, global shortcuts and single-instance handler. Closing hides the player
 by default; tray Quit exits. Minimize-to-tray is separately configurable.
 The tray routes previous, play/pause and next through the same user-intent
 handling as keyboard controls. It displays a cancelable timer and, only when
-enabled, the current title. The worker caches native labels between changes.
+enabled, the current title. The worker caches native labels between changes
+and replaces pending labels before updating the menu on the UI thread.
+`quick_settings.rs` reuses the configuration writer, discreet-session handler
+and timer commands from a native submenu. It refreshes any open local Settings
+window without creating a WebView.
 
 The data root resolves in this order:
 
@@ -76,6 +80,30 @@ controls, entering a discreet session or disabling resume. Early cancellation
 also disarms later retries. The startup policy can force the saved track to
 open paused while preserving its position.
 
+## Background activity
+
+`background.rs` combines shell visibility, the current media snapshot and
+the local `reduce_background_usage` preference (enabled by default). The
+worker waits on a channel with at most one pending notification. A hidden
+or minimized player with no active playback starts a 30-second grace period.
+A new document restarts the grace period. Showing the player, resuming
+playback or disabling the preference cancels it and restores normal activity.
+
+The bridge disconnects its discovery observer and pauses the fallback scan
+and optional inactivity signal while idle. The lyrics extension aborts
+requests, removes its observer and clears cached searches and rendered lines.
+Media listeners, playback controls and sleep timers remain available.
+A play event reconnects discovery immediately. Lyrics still respect
+on-demand and discreet settings.
+
+Windows also requests a low [WebView2 memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19)
+for up to 50 seconds after entering savings. The shell restores the normal
+target at the end of that interval or earlier on activation. The renderer
+can stay idle beyond that interval. The request is best effort. Linux and
+older Windows runtimes still use the renderer changes. Mirlo never suspends
+the official player. The service can continue running scripts and using the
+network in the background.
+
 ## Bridge and permissions
 
 The initialization script executes player code only on `music.youtube.com`,
@@ -105,18 +133,26 @@ counts and known action and extension names. It excludes player metadata,
 arbitrary errors, paths and URLs.
 
 Player reports drive native media status, notifications, playback persistence
-and timer synchronization. Renderer code never receives the updater signing key.
+and timer synchronization. A media report wakes the tray worker when the
+play state, title or ad status changes. Renderer code never receives the
+updater signing key.
 
 ## Extensions and audio
 
-Twenty scripts under `app/src-tauri/plugins/` register with
-`window.__MIRLO_PLUGINS__`. Definitions provide defaults, optional styles and
-`start`, `onPlayerApiReady`, `onConfigChange`, `stop` hooks.
+The initialization script wraps the twenty sources under
+`app/src-tauri/plugins/` in functions. The host reads the restricted
+configuration once on startup. It runs only enabled modules and defers
+the remaining bodies until first activation. Reloading the player can pick
+up new overrides with the same embedded script. Definitions provide defaults,
+optional styles and hooks such as `start`, `onPlayerApiReady`, `onIdleChange`
+and `stop`.
 Configuration combines defaults with user overrides; styles use adopted
 stylesheets. UI controls are built with DOM APIs to work with Trusted Types.
 
 The bridge installs document event hooks once and can turn the single
-inactivity interval on or off.
+inactivity interval on or off. Discovery groups bursts of DOM changes into
+one scan per 100 ms. Media and navigation events are handled directly. A
+ten-second fallback covers missed page changes while discovery is active.
 Extensions can use `activeVideo()` and `onVideoEvent(type, handler)` to follow
 replacement video elements while ignoring preloads. The API handle follows
 the current player without re-running plugin UI hooks. SponsorBlock cancels
@@ -149,16 +185,20 @@ Unavailable timed lyrics fall back to native/plain text.
 | Discord Rich Presence | Local named-pipe IPC | Not implemented |
 | Optional request blocking | WebView2 filter and scripts | Scripts |
 
-Ad blocking is disabled by default. The bridge also removes ad placements
-from player responses while enabled. Playback remains in the official player;
-there is no stream extraction or download pipeline.
+Ad blocking is disabled by default. The shell pushes saved changes directly
+to the bridge, which removes ad placements from player responses while
+enabled. The official player handles playback. Mirlo has no stream extraction
+or download pipeline.
 
 ## Sleep timer
 
 The session-only timer uses a 1–1440 minute wall-clock deadline or the
-loaded non-ad track ID. A one-second worker handles deadlines, including time
-spent suspended, and retries pause delivery until the renderer acknowledges it.
-It does not persist across app exits. Clock changes affect timed deadlines.
+loaded non-ad track ID. The background worker wakes once a second only for a
+timed deadline or an unacknowledged pause. Track timers rely on media events.
+Deadlines include time spent suspended. Settings checks timer status on
+opening or becoming visible, on tray changes and once a second while the
+window is visible and a timer is active. Timers expire on app exit. Clock
+changes affect timed deadlines.
 Extensions of ten minutes retain the original fade choice. The optional
 30-second fade adjusts Web Audio gain independently of the volume preference.
 

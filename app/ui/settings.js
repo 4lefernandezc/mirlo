@@ -9,6 +9,11 @@
   async function refreshRuntime() {
     runtime = await invoke('get_settings_runtime');
     pendingReload = runtime.reloadPending ?? pendingReload;
+    const savings = el('reduce_background_usage');
+    if (savings && !savings.disabled && typeof runtime.reduceBackgroundUsage === 'boolean') {
+      fullConfig.reduce_background_usage = runtime.reduceBackgroundUsage;
+      savings.checked = runtime.reduceBackgroundUsage;
+    }
     for (const key of ['safeMode', 'discreet']) {
       if (el(key) && !el(key).disabled) el(key).checked = !!runtime[key];
     }
@@ -20,6 +25,7 @@
   }
   const generalFields = [
     ['hotkeys_enabled', 'Global media hotkeys', 'General', 'restart'],
+    ['reduce_background_usage', 'Reduce background activity', 'General', 'now', 'After 30 seconds hidden or minimized with playback stopped, pause interface updates and free temporary resources.'],
     ['update_check', 'Check for updates on startup', 'General', 'now', 'Updates install only after you confirm.'],
     ['adblock', 'Ad blocking', 'Playback', 'now'],
     ['tray_title', 'Show the track title in the tray menu', 'Appearance', 'now'],
@@ -39,6 +45,7 @@
   let timerState = { id: 0, mode: 'off' };
   let timerRequest = 0;
   let timerPolling = false;
+  let countdown = null;
   let timerBusy = false;
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
@@ -299,12 +306,26 @@
     el('timer-extend').hidden = timerState.mode !== 'minutes';
   }
 
+  function scheduleCountdown() {
+    if (document.hidden || timerState.mode === 'off') {
+      if (countdown !== null) clearInterval(countdown);
+      countdown = null;
+    } else if (countdown === null) {
+      countdown = setInterval(() => {
+        if (document.hidden || timerState.mode === 'off') return;
+        renderCountdown();
+        refreshTimer();
+      }, 1000);
+    }
+  }
+
   function acceptTimer(snapshot) {
     if (snapshot.id < timerState.id) return;
     if (snapshot.id !== timerState.id && ['minutes', 'track'].includes(snapshot.mode)) {
       el('timer-fade').checked = !!snapshot.fade;
     }
     timerState = snapshot;
+    scheduleCountdown();
     renderCountdown();
     filter();
   }
@@ -443,16 +464,15 @@
       filter();
       status('');
       await refreshTimer();
-      setInterval(() => {
-        renderCountdown();
-        refreshTimer();
-      }, 1000);
     } catch (error) {
       status(`${translate('Could not load settings.')} ${String(error)}`, true);
     }
   }
   async function refreshWindow() {
-    if (!runtime || document.hidden) return;
+    if (!runtime || !el('timer-countdown')) return;
+    scheduleCountdown();
+    if (document.hidden) return;
+    refreshTimer();
     const reload = pendingReload;
     const restart = runtime.restartPending;
     try {
@@ -463,6 +483,7 @@
   }
   document.addEventListener('visibilitychange', refreshWindow);
   window.addEventListener('focus', refreshWindow);
+  window.addEventListener('mirlo:quick-settings', refreshWindow);
   el('restart').addEventListener('click', async () => {
     el('restart').disabled = true;
     await saveQueue;

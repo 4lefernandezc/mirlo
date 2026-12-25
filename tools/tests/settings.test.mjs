@@ -92,7 +92,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
     ids[id].id = id;
   }
   const backend = {
-    config: { version: 4, plugins: { 'precise-volume': { enabled: false, steps: 1, savedVolume: 37 } } },
+    config: { version: 4, reduce_background_usage:true, plugins: { 'precise-volume': { enabled: false, steps: 1, savedVolume: 37 } } },
     calls: [], failNext: false, saveError: null, pending: 0, maxPending: 0,
     timer: { id: 0, mode: 'off' }, timerError: null, timerReadDelay: null,
   };
@@ -152,14 +152,15 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
     throw new Error(`Unexpected command: ${cmd}`);
   } } };
   const document = {
-    addEventListener() {},
+    addEventListener(name, fn) { this["on"+name]=fn; },
     documentElement: root,
     getElementById: (id) => ids[id] || descendants(root).find((node) => node.id === id),
     createElement: (tag) => new Element(tag),
     querySelectorAll: () => [],
   };
   const intervals = [];
-  const context = vm.createContext({ window, document, console, setInterval: (fn) => intervals.push(fn) });
+  const context = vm.createContext({ window, document, console, setInterval: (fn) => intervals.push(fn),
+    clearInterval: id => { intervals[id - 1] = null; } });
   vm.runInContext(ui('settings-i18n.js'), context);
   vm.runInContext(ui('settings-controls.js'), context);
   vm.runInContext(ui('equalizer.js'), context);
@@ -325,6 +326,9 @@ test('timer errors are translated and a delayed poll cannot overwrite a newly ar
   assert.match(ids.status.textContent, /Elige primero una canción cargada/);
   assert.equal(get('timer-start').disabled, false);
   backend.timerError = null;
+  get('timer-preset').value = '15';
+  await get('timer-start').fire('click');
+  get('timer-preset').value = 'track';
   let resolve;
   backend.timerReadDelay = new Promise((done) => { resolve = done; });
   intervals[0]();
@@ -477,10 +481,10 @@ test('resume, automatic pause, language and resetting one extension remain indep
 });
 
 test('an active timer restores fade without clobbering the next selection on every poll', async () => {
-  const { document, backend, intervals } = await load();
+  const { document, backend, intervals, window } = await load();
   const fade = document.getElementById('timer-fade');
   backend.timer = { id: 8, mode: 'track', fade: true };
-  intervals[0]();
+  await window.onfocus();
   await flush();
   assert.equal(fade.checked, true);
   fade.checked = false;
@@ -535,4 +539,55 @@ test('EQ edits merge during rapid changes and profiles restore preamp, bands and
   assert.equal(get('eq-band-2').value,-1);
   await get('eq-remove').fire('click');
   assert.equal(eq().profiles.length,0);
+});
+
+test('no timer polling when off or hidden and only one interval on return', async () => {
+  const { document, backend, intervals, window } = await load();
+  const active = () => intervals.filter(Boolean).length;
+  assert.equal(active(), 0);
+  document.getElementById('timer-preset').value = '15';
+  await document.getElementById('timer-start').fire('click');
+  assert.equal(active(), 1);
+  document.hidden = true;
+  await document.onvisibilitychange();
+  assert.equal(active(), 0);
+  document.hidden = false;
+  await document.onvisibilitychange();
+  await window.onfocus();
+  assert.equal(active(), 1);
+  backend.timer.mode = 'off';
+  intervals.at(-1)();
+  await flush();
+  assert.equal(active(), 0);
+});
+
+test('the background setting saves just one field and rolls back a failed write', async () => {
+  for (const windows of [true, false]) {
+    const { document, backend } = await load('es',{windows});
+    const checkbox = document.getElementById('reduce_background_usage');
+    assert.equal(checkbox.checked,true);
+    checkbox.checked = false;
+    await checkbox.fire('change');
+    assert.deepEqual(backend.calls.find(c => c.cmd === 'patch_settings').args.patch,
+      { reduce_background_usage:false });
+    backend.failNext = true;
+    checkbox.checked = true;
+    await checkbox.fire('change');
+    assert.equal(checkbox.checked,false);
+    assert.equal(backend.config.reduce_background_usage,false);
+  }
+});
+
+test('tray quick actions refresh an open window without touching unrelated preferences', async () => {
+  const runtime = {windows:true, reduceBackgroundUsage:true};
+  const {window,document,backend} = await load('es',runtime);
+  runtime.discreet = true;
+  runtime.reduceBackgroundUsage = false;
+  backend.timer={id:1,mode:'minutes',endsAt:Date.now()+900000,fade:false};
+  await window['onmirlo:quick-settings']();
+  await flush();
+  assert.equal(document.getElementById('discreet').checked,true);
+  assert.equal(document.getElementById('reduce_background_usage').checked,false);
+  assert.match(document.getElementById('timer-countdown').textContent,/^(15:00|14:59)$/);
+  assert.ok(!backend.calls.some(c=>c.cmd==='patch_settings'));
 });

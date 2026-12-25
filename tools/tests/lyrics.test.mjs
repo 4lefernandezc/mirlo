@@ -20,6 +20,7 @@ async function lyrics({onDemand=false, timing}={}) {
   vm.runInNewContext(source,{
     document:{querySelector:()=>null, querySelectorAll:()=>[]},
     console, AbortController, URLSearchParams, setTimeout, clearTimeout,
+    MutationObserver: class { observe(){} disconnect(){} },
     fetch: (_, options) => new Promise((resolve,reject) => {
       requests.push({resolve,signal:options.signal});
       options.signal.addEventListener('abort',()=>reject(Error('aborted')));
@@ -121,4 +122,38 @@ test('on-demand lyrics skip prefetch, abort on close and respect a discreet sess
   await settle();
   assert.equal(requests.length,3);
   assert.equal(plugin.state,'notfound');
+});
+
+test('idle mode releases lyric requests and cached text, respecting privacy and on-demand on wake', async () => {
+  const {plugin,requests,privacy}=await lyrics();
+  plugin.attachNativeObserver();
+  const pending=plugin.fetchLyrics();
+  await settle();
+  assert.equal(requests.length,1);
+  const body = {textContent:'previous song'};
+  plugin.panel.querySelector = selector => selector === '#mirlo-lyrics-body' ? body : null;
+  plugin.staleRetries = 8;
+  plugin.lineElements = [body];
+  plugin.onIdleChange(true);
+  assert.equal(body.textContent,'');
+  assert.equal(plugin.lineElements,null);
+  assert.equal(plugin.staleRetries,0);
+  assert.ok(requests[0].signal.aborted);
+  await pending;
+  assert.equal(plugin.nativeObserver,null);
+  assert.equal(plugin.searchCache.size,0);
+  assert.equal(plugin.lines,null);
+  await plugin.fetchLyrics();
+  privacy(true);
+  plugin.onIdleChange(false);
+  await settle();
+  assert.equal(requests.length,1);
+  privacy(false);
+  await settle();
+  assert.equal(requests.length,2);
+  privacy(true);
+  const lazy=await lyrics({onDemand:true});
+  lazy.plugin.onIdleChange(true);
+  lazy.plugin.onIdleChange(false);
+  assert.equal(lazy.requests.length,0);
 });

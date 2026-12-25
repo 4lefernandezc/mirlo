@@ -4,6 +4,25 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
+### Added
+
+- **Reduce background activity** in General. After 30 seconds hidden or
+  minimized without playback, Mirlo pauses player discovery and lyrics
+  lookups. On Windows it also requests a lower WebView2 memory target when
+  supported. Showing the player or resuming playback restores activity.
+- **Quick settings** in the native tray menu for background activity,
+  discreet sessions and sleep timers of 15, 30 or 60 minutes.
+- A Windows benchmark for startup, memory and CPU use in an isolated
+  profile, including a tray hide and restore check.
+
+### Changed
+
+- Disabled extensions defer initialization until first use. Enabled
+  extensions share a single configuration read. Network requests no longer
+  trigger periodic preference reads.
+- The shell waits for media, window or timer events between updates.
+  Settings stops checking the countdown while hidden or when the timer is off.
+
 ## [0.1.14] - 2026-12-21
 
 ### Added

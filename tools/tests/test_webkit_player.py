@@ -14,11 +14,15 @@ def player_page():
     registry = (ROOT / "src/plugins.rs").read_text(encoding="utf-8")
     ids = re.findall(r'source: include_str!\("\.\./plugins/([\w-]+)\.js"\)', registry)
     core = (ROOT / "src/bridge.js").read_text(encoding="utf-8")
-    plugins = "\n".join((ROOT / "plugins" / (name + ".js")).read_text(encoding="utf-8") for name in ids)
+    plugins = "\n".join(
+        f"window.__MIRLO_PLUGINS__.define('{name}', false, () => {{\n"
+        + (ROOT / "plugins" / (name + ".js")).read_text(encoding="utf-8")
+        + "\n});" for name in ids
+    )
     setup = """<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <title>Waiting</title>
-<div id="right-content"></div><div id="movie_player"><video></video></div>
+<div id="browse-page"></div><div id="right-content"></div><div id="movie_player"><video></video></div>
 <script>
 window.onerror = message => { document.title = 'Failed ' + message; };
 const failures = [];
@@ -62,6 +66,12 @@ window.__TAURI_INTERNALS__ = {
   check(alert.textContent.includes('sin aislamiento'), 'isolation notice');
   alert.querySelector('button').click();
   check(!alert.isConnected, 'dismiss notice');
+  check(!host.get('album-actions'), 'disabled extension executed');
+  window.__mirlo.setIdle(true);
+  check(!lyrics.nativeObserver && !lyrics.searchCache.size, 'idle cleanup');
+  window.__mirlo.setIdle(false);
+  check(lyrics.nativeObserver && !requests, 'private wake');
+  await host.enable('album-actions');
   for (const approve of [false, true]) {
     const result = host.get('album-actions').confirmChanges('Test', true);
     const dialog = document.querySelector('dialog');

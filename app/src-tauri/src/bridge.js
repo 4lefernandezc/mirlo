@@ -58,17 +58,12 @@
   const PRUNED_KEYS = ['playerAds', 'adPlacements', 'adSlots'];
 
   const adblockStats = { blocked: 0, pruned: 0 };
-  let adblockCheckedAt = 0;
-
-  function adblockEnabled() {
-    // The flag lives in the shell config; refresh it at most once every
-    // 5 s so changes made in the settings window apply roughly live.
-    const now = Date.now();
-    if (now - adblockCheckedAt > 5000) {
-      adblockCheckedAt = now;
-      refreshConfig().catch(() => {});
-    }
-    return !!config.adblock;
+  // Settings pushes flag changes after a successful write. Avoid fetching
+  // the full player configuration on the page's network hot path.
+  let adblockRevision = 0;
+  function setAdblock(enabled) {
+    config.adblock = !!enabled;
+    adblockRevision++;
   }
 
   function prunePlayerAds(response) {
@@ -102,7 +97,7 @@
     const origFetch = window.fetch;
     window.fetch = function (input) {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
-      if (!adblockEnabled()) return origFetch.apply(this, arguments);
+      if (!config.adblock) return origFetch.apply(this, arguments);
       if (AD_RE.test(url)) {
         adblockStats.blocked += 1;
         return Promise.reject(new TypeError('blocked by mirlo'));
@@ -114,7 +109,7 @@
 
     const origOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) {
-      if (adblockEnabled() && AD_RE.test(String(url))) this.__mirloBlocked = true;
+      if (config.adblock && AD_RE.test(String(url))) this.__mirloBlocked = true;
       return origOpen.apply(this, arguments);
     };
     const origSend = XMLHttpRequest.prototype.send;
@@ -318,8 +313,10 @@
   }
 
   // --- Shell API surface (hotkeys use player.* through eval) ------------
-  async function refreshConfig() {
-    const result = await invoke('get_player_config');
+  async function refreshConfig(command = 'get_player_config', args) {
+    const revision = adblockRevision;
+    const result = await invoke(command, args);
+    if (revision !== adblockRevision) result.adblock = config.adblock;
     config = result;
     if (!config.plugins || typeof config.plugins !== 'object') config.plugins = {};
     return config;
@@ -373,12 +370,16 @@
   // last-activity timestamp (`window._lact`) fresh prevents the prompt
   // entirely (same approach as pear-desktop's renderer, MIT; the prompt
   // itself cannot be intercepted because it pauses the player first).
+  let idle = false;
   let keepActiveTimer;
+  let keepActiveRequested;
   function setKeepActive(enabled) {
-    if (enabled && keepActiveTimer == null) {
+    keepActiveRequested = !!enabled;
+    const running = keepActiveRequested && !idle;
+    if (running && keepActiveTimer == null) {
       window._lact = Date.now();
       keepActiveTimer = setInterval(() => { window._lact = Date.now(); }, 900_000);
-    } else if (!enabled && keepActiveTimer != null) {
+    } else if (!running && keepActiveTimer != null) {
       clearInterval(keepActiveTimer);
       keepActiveTimer = null;
     }
@@ -392,6 +393,8 @@
   // `styles` (CSS strings injected while the plugin runs), and the lifecycle
   // methods `start(ctx)`, `onPlayerApiReady(api, ctx)`, `onConfigChange(cfg)`.
   const pluginRegistry = new Map();
+  const deferred = new Map();
+  const moduleIds = new Set();
   const pluginContexts = new Map();
   const pluginStyleDisposers = new Map();
   const activePlugins = new Set();
@@ -453,20 +456,17 @@
     });
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, ...sheets];
     return () => {
-      for (const sheet of sheets) sheet.replaceSync('');
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => !sheets.includes(sheet));
     };
   }
 
   function makePluginContext(id) {
     return {
       id,
-      getConfig: async () => {
-        await refreshConfig();
-        return effectivePluginConfig(id);
-      },
+      // init already obtained one restricted snapshot for this document.
+      getConfig: async () => effectivePluginConfig(id),
       setConfig: async (partial) => {
-        config = await invoke('set_plugin_config', { pluginId: id, config: partial });
-        if (!config.plugins) config.plugins = {};
+        await refreshConfig('set_plugin_config', { pluginId: id, config: partial });
         const merged = effectivePluginConfig(id);
         const def = pluginRegistry.get(id);
         if (def && typeof def.onConfigChange === 'function') {
@@ -651,11 +651,22 @@
     });
   }
 
+  function loadPlugin(id) {
+    const register = deferred.get(id);
+    if (!register || config.safeMode) return;
+    deferred.delete(id);
+    try { register(); }
+    catch (err) {
+      report('plugin-failed', { id });
+      console.error(`[mirlo:${id}] registration failed`, err);
+    }
+  }
+
   async function startPlugin(id) {
-    if (activePlugins.has(id)) return;
+    if (activePlugins.has(id) || config.safeMode) return;
+    loadPlugin(id);
     const def = pluginRegistry.get(id);
     if (!def) return;
-    if (config.safeMode) return;
     activePlugins.add(id);
     const context = makePluginContext(id);
     pluginContexts.set(id, context);
@@ -668,6 +679,7 @@
       // The API may arrive before DOMContentLoaded. Announce it only after
       // the extension has successfully loaded its own configuration.
       startedPlugins.add(id);
+      if (idle) def.onIdleChange?.(true);
       notifyPlayerApi(id);
       console.log(`[mirlo] plugin started: ${id}`);
     } catch (err) {
@@ -726,8 +738,15 @@
   }
 
   window.__MIRLO_PLUGINS__ = {
+    define(id, enabled, register) {
+      if (config.safeMode || pluginRegistry.has(id) || deferred.has(id)) return;
+      moduleIds.add(id);
+      deferred.set(id, register);
+      if (config.plugins[id]?.enabled ?? enabled) loadPlugin(id);
+    },
     register(id, def) {
       if (pluginRegistry.has(id)) return;
+      moduleIds.add(id);
       pluginRegistry.set(id, bindPlugin(def));
     },
     async init(register) {
@@ -761,7 +780,7 @@
       audio().then(cb);
     },
     // Debug/inspection helpers (also used by the settings UI later).
-    ids: () => [...pluginRegistry.keys()],
+    ids: () => [...moduleIds],
     get: (id) => pluginRegistry.get(id),
   };
 
@@ -810,10 +829,14 @@
   let lastHref = location.href;
   let lastTimeReport = -Infinity;
   for (const [name, kind] of Object.entries({
-    play: 'play-or-paused', pause: 'play-or-paused', seeked: 'seeked',
+    play: 'play-or-paused', pause: 'play-or-paused', ended: 'play-or-paused', seeked: 'seeked',
     volumechange: 'volume-changed', loadedmetadata: 'video-src-changed', emptied: 'video-src-changed',
   })) {
-    onVideoEvent(name, () => report(kind, player.state()));
+    onVideoEvent(name, event => {
+      if (name === 'play') setIdle(false);
+      if (!idle && event.target !== video) scan();
+      report(kind, player.state());
+    });
   }
   onVideoEvent('timeupdate', () => {
     const now = performance.now();
@@ -823,6 +846,7 @@
   });
 
   function scan() {
+    if (idle) return;
     const v = findVideo();
     if (video !== v) {
       video = v;
@@ -849,12 +873,49 @@
     }
   }
 
-  const observer = new MutationObserver(scan);
-  observer.observe(document.documentElement || document, { childList: true, subtree: true });
+  // A single framework update can produce dozens of subtree notifications.
+  // Media events stay synchronous. Only background discovery is coalesced.
+  let safetyTimer;
+  let queuedScan = null;
+  const observer = new MutationObserver(records => {
+    if (idle || queuedScan !== null) return;
+    if (!records || video?.isConnected === false || hostState.api?.isConnected === false) {
+      scan();
+      return;
+    }
+    queuedScan = setTimeout(() => {
+      queuedScan = null;
+      scan();
+    }, 100);
+  });
+  function observePlayer() {
+    observer.observe(document.documentElement || document, { childList: true, subtree: true });
+    // Location changes without DOM or navigation events still need a fallback.
+    safetyTimer = setInterval(scan, 10_000);
+  }
+  function setIdle(requested) {
+    const next = !!requested && findVideo()?.paused !== false;
+    if (idle === next) return;
+    idle = next;
+    setKeepActive(keepActiveRequested);
+    if (idle) {
+      observer.disconnect();
+      if (queuedScan !== null) clearTimeout(queuedScan);
+      queuedScan = null;
+      clearInterval(safetyTimer);
+      closeChoiceMenu?.(false);
+    } else {
+      observePlayer();
+      scan();
+    }
+    for (const id of startedPlugins) {
+      try { pluginRegistry.get(id).onIdleChange?.(idle); }
+      catch (_) { report('plugin-failed', { id }); }
+    }
+  }
+  observePlayer();
   document.addEventListener('DOMContentLoaded', scan, { once: true });
-  // Low-frequency safety net for SPA state the observer may miss; it reports
-  // only when the href or media source actually changed.
-  setInterval(scan, 2000);
+  document.addEventListener('yt-navigate-finish', scan);
 
   // Listen from document start, including the shell's initial 500 ms delay.
   // An input on this document permanently supersedes its startup restore.
@@ -886,6 +947,8 @@
     },
     setDiscreet,
     setKeepActive,
+    setAdblock,
+    setIdle,
     applyEqualizer(settings) {
       const eq = pluginRegistry.get('equalizer');
       if (eq && activePlugins.has('equalizer') && settings?.enabled !== false) {

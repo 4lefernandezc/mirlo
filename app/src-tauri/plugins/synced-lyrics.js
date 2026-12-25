@@ -242,7 +242,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   // in-flight requests shared) by query: the next queue track is prefetched
   // while the current one plays, and a repeated track costs nothing.
   canSearch() {
-    return !__MIRLO_PLUGINS__.isDiscreet() &&
+    return !this.idle && !__MIRLO_PLUGINS__.isDiscreet() &&
       (!this.config?.onDemand || this.panel?.style.display === 'flex');
   },
 
@@ -514,7 +514,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   },
 
   attachNativeObserver() {
-    if (this.nativeObserver) return;
+    if (this.nativeObserver || this.idle) return;
     const target = document.querySelector('ytmusic-player-page') || document.body;
     let scheduled = false;
     this.nativeObserver = new MutationObserver(() => {
@@ -522,7 +522,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
       scheduled = true;
       setTimeout(() => {
         scheduled = false;
-        this.enhanceNativeShelf();
+        if (!this.idle && this.api) this.enhanceNativeShelf();
       }, 120);
     });
     this.nativeObserver.observe(target, { childList: true, subtree: true });
@@ -911,11 +911,28 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     this.searchCache.clear();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    this.staleRetries = 0;
     this.state = 'idle';
-    this.lines = this.plainLyrics = this.trackId = null;
+    this.lines = this.plainLyrics = this.trackId = this.lineElements = null;
+    this.activeIndex = -1;
+    this.hoverLock = false;
+    const body = this.panel?.querySelector('#mirlo-lyrics-body');
+    if (body) body.textContent = '';
     this.offsetMs = 0;
     this.teardownNative();
     if (this.panel?.style.display === 'flex') this.renderBody();
+  },
+
+  onIdleChange(idle) {
+    this.idle = idle;
+    if (idle) {
+      this.nativeObserver?.disconnect();
+      this.nativeObserver = null;
+      this.suspendLookups();
+    } else if (this.api) {
+      this.attachNativeObserver();
+      if (this.canSearch()) this.fetchLyrics();
+    }
   },
 
   onDiscreetChange(enabled) {
@@ -924,6 +941,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   },
 
   async start(ctx) {
+    this.idle = false;
     this.offsetMs = 0;
     this.requests = new AbortController();
     this.ctx = ctx;

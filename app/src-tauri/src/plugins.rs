@@ -108,15 +108,19 @@ pub fn dev_read(rel: &str) -> Option<String> {
 /// All plugin sources concatenated in registration order, each with a
 /// `/* mirlo-plugin: <id> */` marker so the injected script stays traceable.
 pub fn combined_script() -> String {
-    PLUGINS
-        .iter()
-        .map(|plugin| {
-            let source = dev_read(&format!("plugins/{}.js", plugin.id))
-                .unwrap_or_else(|| plugin.source.to_string());
-            format!("/* mirlo-plugin: {} */\n{}", plugin.id, source)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    use std::fmt::Write;
+    // A reload uses the same initialization script but reads the current
+    // preferences. Keep disabled bodies in closures until first activation.
+    let defaults = manifest();
+    let mut script = String::new();
+    for (plugin, meta) in PLUGINS.iter().zip(defaults.as_array().unwrap()) {
+        let id = plugin.id;
+        let enabled = meta["enabled"].as_bool().unwrap_or(false);
+        let source = dev_read(&format!("plugins/{id}.js"));
+        let source = source.as_deref().unwrap_or(plugin.source);
+        writeln!(script, "window.__MIRLO_PLUGINS__.define('{id}', {enabled}, () => {{\n/* mirlo-plugin: {id} */\n{source}\n}});").unwrap();
+    }
+    script
 }
 
 /// UI metadata for the settings window (names, descriptions and editable
@@ -361,5 +365,11 @@ mod tests {
         std::env::remove_var("MIRLO_DEV_SRC");
         std::fs::remove_dir_all(&dir).ok();
         assert!(script.contains("/* mirlo-plugin: blur-nav-bar */\n// disk copy"));
+        assert!(script.contains(".define('blur-nav-bar', false, () => {"));
+        assert!(script.contains(".define('compact-sidebar', true, () => {"));
+        assert_eq!(
+            script.matches("window.__MIRLO_PLUGINS__.define(").count(),
+            PLUGINS.len()
+        );
     }
 }

@@ -134,12 +134,35 @@
   const findVideo = () => q('#movie_player video') || q('video');
 
   // Capture also sees non-bubbling events after the site swaps media elements.
+  // Resolve the active element once per event, even when several extensions
+  // subscribe. Keep listeners independent if one fails or unsubscribes.
+  const mediaEvents = new Map();
   function onVideoEvent(name, listener) {
-    const handle = (event) => {
-      if (event.target === findVideo()) listener(event);
+    let group = mediaEvents.get(name);
+    if (!group) {
+      const listeners = new Set();
+      const handle = event => {
+        if (event.target !== findVideo()) return;
+        // A Set also visits listeners added during dispatch. Defer those to
+        // the next event without copying the list on every timeupdate.
+        const last = group.serial;
+        for (const subscription of listeners) {
+          if (subscription.serial > last) break;
+          try { subscription.listener(event); }
+          catch (err) { console.error('[mirlo] media listener failed', err); }
+        }
+      };
+      group = {listeners, handle, serial: 0};
+      mediaEvents.set(name, group);
+      document.addEventListener(name, handle, true);
+    }
+    const subscription = {listener, serial: ++group.serial};
+    group.listeners.add(subscription);
+    return () => {
+      if (!group.listeners.delete(subscription) || group.listeners.size) return;
+      document.removeEventListener(name, group.handle, true);
+      mediaEvents.delete(name);
     };
-    document.addEventListener(name, handle, true);
-    return () => document.removeEventListener(name, handle, true);
   }
 
   // Shell-driven controls (global hotkeys, SMTC, MPRS) are user intent too;
@@ -757,6 +780,7 @@
         if (sessionRevision === revision) discreet = !!config.discreet;
         setKeepActive(config.keepActive !== false);
         if (config.safeMode) return;
+        enableArtworkHints();
         boot.config = config;
         register?.();
         for (const [id] of pluginRegistry) if (isPluginEnabled(id)) startPlugin(id);
@@ -845,8 +869,38 @@
     report('time-changed', player.state());
   });
 
+  // Restrict browser hints to thumbnails in the catalog and queue. The
+  // player, full-size artwork, explicit loading policies and URLs stay intact.
+  let artworkHints = false;
+  let imageCount = -1;
+  function enableArtworkHints() {
+    if (artworkHints || !document.images) return;
+    artworkHints = true;
+    if (window.CSS?.supports('content-visibility', 'auto')) {
+      injectStyles('artwork', [`
+        :is(ytmusic-browse-response, ytmusic-player-queue-item)
+        ytmusic-thumbnail-renderer yt-img-shadow {
+          content-visibility: auto;
+          contain-intrinsic-size: auto none;
+        }
+      `]);
+    }
+    if (!idle) prepareThumbnails();
+  }
+  function prepareThumbnails() {
+    if (!artworkHints || (imageCount === document.images.length && lastHref === location.href)) return;
+    imageCount = document.images.length;
+    const selector = ':is(ytmusic-browse-response, ytmusic-player-queue-item) ytmusic-thumbnail-renderer img:not([loading])';
+    for (const img of document.querySelectorAll(selector)) {
+      if (img.fetchPriority === 'high' || (img.complete && img.naturalWidth)) continue;
+      img.loading = 'lazy';
+      if (img.decoding === 'auto') img.decoding = 'async';
+    }
+  }
+
   function scan() {
     if (idle) return;
+    prepareThumbnails();
     const v = findVideo();
     if (video !== v) {
       video = v;
@@ -906,6 +960,7 @@
       closeChoiceMenu?.(false);
     } else {
       observePlayer();
+      imageCount = -1;
       scan();
     }
     for (const id of startedPlugins) {

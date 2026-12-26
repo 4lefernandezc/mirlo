@@ -67,9 +67,9 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
 
 fn focus_main_window(app: &AppHandle) {
     if let Some(window) = main_window(app) {
-        app.state::<AppState>().background.hidden(false);
         let _ = window.show();
         let _ = window.unminimize();
+        app.state::<AppState>().background.hidden(false);
         let _ = window.set_focus();
     }
 }
@@ -767,6 +767,18 @@ fn report_player_state(
         notifications::on_track_change(&data, enabled && !discreet && !player_is_focused(&app));
     }
 
+    if kind == "resume-done" {
+        // The bridge applied (or gave up on) the saved playback: stop
+        // re-arming it on future page loads.
+        if let Ok(mut target) = state.resume_target.lock() {
+            *target = None;
+        }
+        let ok = data.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let reason = data.get("reason").and_then(Value::as_str).unwrap_or("?");
+        let ms = data.get("ms").and_then(Value::as_u64).unwrap_or(0);
+        log_info!("playback: resume finished (ok={ok}, reason={reason}, {ms} ms)");
+    }
+
     // Mirror the playback state to disk (throttled) so "continue where you
     // left off" survives even a hard kill; the close path writes the final
     // state.
@@ -774,7 +786,10 @@ fn report_player_state(
     if let Ok(session) = state.session.lock() {
         let snapshot = state.player.lock().ok().and_then(|mut player| {
             let refresh = player.tray_changed(&kind, &data);
-            let snapshot = player.report(&kind, &data, enabled && !session.discreet);
+            let snapshot = player
+                .report(&kind, data, enabled && !session.discreet)
+                .filter(|_| playback::save_due())
+                .cloned();
             state
                 .background
                 .playback(player.is_playing(), kind == "bridge-ready");
@@ -784,7 +799,7 @@ fn report_player_state(
             snapshot
         });
         if let Some(playback_state) = snapshot {
-            playback::save_throttled(&playback_state);
+            playback::save(&playback_state);
         }
     }
 
@@ -839,18 +854,6 @@ fn report_player_state(
                 );
             }
         });
-    }
-
-    if kind == "resume-done" {
-        // The bridge applied (or gave up on) the saved playback: stop
-        // re-arming it on future page loads.
-        if let Ok(mut target) = state.resume_target.lock() {
-            *target = None;
-        }
-        let ok = data.get("ok").and_then(Value::as_bool).unwrap_or(false);
-        let reason = data.get("reason").and_then(Value::as_str).unwrap_or("?");
-        let ms = data.get("ms").and_then(Value::as_u64).unwrap_or(0);
-        log_info!("playback: resume finished (ok={ok}, reason={reason}, {ms} ms)");
     }
 }
 
@@ -1079,10 +1082,14 @@ pub fn run() {
                 tauri::WindowEvent::Moved(_) if window.label() == MAIN_WINDOW => {
                     window_state::track(window);
                 }
-                // Some window managers restore focus without a size change.
+                // Hiding the WebView2 child can transfer focus to its
+                // still-hidden parent. Only an actual restore cancels idle.
                 tauri::WindowEvent::Focused(true) if window.label() == MAIN_WINDOW => {
                     if let Some(state) = window.app_handle().try_state::<AppState>() {
-                        state.background.hidden(false);
+                        state.background.focused(
+                            window.is_visible().ok(),
+                            window_state::minimized_now(window),
+                        );
                     }
                 }
                 tauri::WindowEvent::Resized(_) if window.label() == MAIN_WINDOW => {

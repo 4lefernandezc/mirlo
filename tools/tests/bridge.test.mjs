@@ -729,3 +729,74 @@ test('idle discovery coalesces bursts, releases timers and reconnects on active 
   state.video.fire('ended');
   assert.equal(messages('play-or-paused').at(-1).ended,true);
 });
+
+test('thumbnail hints only touch pending catalog and queue images outside recovery', async () => {
+  const {document,host,scan,counts} = load();
+  const images = [
+    {decoding:'auto'}, {decoding:'sync'}, {complete:true,naturalWidth:240}, {fetchPriority:'high'},
+  ];
+  let searches = 0;
+  document.images = images;
+  document.querySelectorAll = selector => {
+    searches++;
+    assert.ok(selector.includes('ytmusic-browse-response'));
+    assert.ok(selector.includes('ytmusic-player-queue-item'));
+    assert.ok(selector.endsWith('img:not([loading])'));
+    return images.filter(img => !img.loading);
+  };
+  await host.init();
+  assert.deepEqual(images[0],{decoding:'async',loading:'lazy'});
+  assert.deepEqual(images[1],{decoding:'sync',loading:'lazy'});
+  assert.equal(images[2].loading,undefined);
+  assert.equal(images[3].loading,undefined);
+  const observers = counts.observations;
+  for (let i=0;i<40;i++) scan();
+  assert.equal(searches,1);
+  images.push({decoding:'auto'});
+  scan();
+  assert.equal(searches,2);
+  assert.equal(images[4].loading,'lazy');
+  assert.equal(counts.observations,observers);
+
+  const safe = load({session:{safeMode:true}});
+  safe.document.images = images;
+  safe.document.querySelectorAll = document.querySelectorAll;
+  await safe.host.init();
+  safe.scan();
+  assert.equal(searches,2);
+});
+
+test('multiple subscribers share one active-media lookup per event and dispose independently', () => {
+  const {document,host,state,counts,preloaded} = load();
+  let first = 0, second = 0;
+  const off = host.onVideoEvent('durationchange',()=>first++);
+  const off2 = host.onVideoEvent('durationchange',()=>second++);
+  assert.equal(document.listeners.get('durationchange').size,1);
+  const before = counts.queries;
+  state.video.fire('durationchange');
+  assert.equal(counts.queries - before,1);
+  off();
+  off();
+  preloaded.fire('durationchange');
+  state.video.fire('durationchange');
+  assert.deepEqual([first,second],[1,2]);
+  off2();
+  assert.equal(document.listeners.get('durationchange').size,0);
+});
+
+test('media dispatch skips removed handlers and waits until the next event for new ones', () => {
+  const {host,state} = load();
+  const calls = [];
+  const stop = host.onVideoEvent('durationchange', () => {
+    calls.push('first');
+    removeNext();
+    host.onVideoEvent('durationchange', () => calls.push('added'));
+    stop();
+  });
+  const removeNext = host.onVideoEvent('durationchange', () => calls.push('removed'));
+  host.onVideoEvent('durationchange', () => calls.push('last'));
+  state.video.fire('durationchange');
+  assert.deepEqual(calls,['first','last']);
+  state.video.fire('durationchange');
+  assert.deepEqual(calls,['first','last','last','added']);
+});

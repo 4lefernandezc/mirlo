@@ -15,13 +15,20 @@ Unreleased changes on the stable codebase
   sessions and 15/30/60-minute timers. Full Settings remains a local WebView.
 - `background.rs` tracks playback and window state. After 30 seconds hidden
   or minimized without playback, it pauses renderer discovery and lyrics
-  requests and asks supported WebView2 versions to reduce memory use.
+  requests. Check Windows memory pressure once on idle entry. Only a low
+  memory signal requests a lower WebView2 target, for at most 50 seconds.
   Playback, showing the window and disabling savings restore normal operation.
+  Only hide the WebView2 controller after this grace period. Hiding it while
+  playing can pause media. A focus event from a hidden child is not a restore.
 - Extension bodies run on first activation. Preserve the Settings manifest
   defaults and the single restricted startup configuration read. Keep the
   official player running and its media event listeners available in the tray.
 - See [Windows measurements](app/README.md#windows-measurements) for the
-  automated isolated-profile benchmark and CPU sampling.
+  isolated profile benchmark. Use `-Playback` for the silent local media
+  fixture and `-Breakdown` for per-process CPU and page fault deltas.
+- The lyrics cache holds at most six searches and 262,144 code units of text.
+  Closing the overlay drops line elements. The bridge shares active media
+  event listeners and defers offscreen catalog and queue thumbnails.
 
 Version 0.1.14 additions:
 

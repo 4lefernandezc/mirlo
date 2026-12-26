@@ -19,15 +19,15 @@ Use **Playback → Sleep timer** for a fade or a custom duration.
 
 **General → Reduce background activity** is on by default. After 30 seconds
 with the player hidden or minimized and playback stopped, Mirlo pauses its
-search for interface changes and clears temporary lyrics data. On supported
-Windows systems it also asks WebView2 to reduce memory use. Music keeps
+search for interface changes and clears temporary lyrics data. Music keeps
 playing in the tray. Showing the window, starting playback or switching
 off the option restores normal activity. The preference survives restarts.
 
-Lower memory use can come with higher CPU use while hidden, as seen in the
+On Windows, Mirlo also stops drawing the idle player. If Windows reports
+low memory at that point, Mirlo asks supported versions of WebView2 to
+reduce memory use for up to 50 seconds. When memory is available, keeping
+more data in RAM can reduce CPU use in the tray. See the
 [Windows measurements](../../app/README.md#windows-idle-measurements).
-If you notice higher CPU use, switch off **Reduce background activity** in
-General or disable background savings from the tray.
 
 In **Playback → When Mirlo opens**, restore the previous state (default),
 restore the same position paused or skip restoration. Choosing a song, using

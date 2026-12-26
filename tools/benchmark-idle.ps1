@@ -5,6 +5,8 @@
   PowerShell 7.4+. Uses a fresh profile per run, loads the official home page,
   plays nothing and checks the actual player window, including restoration.
   Add -Extended to compare CPU over the last 30 seconds of two minutes in the tray.
+  -Playback exercises a muted, synthetic media element in an isolated copy
+  of the renderer. Supply the matching -BaselineRendererPath for comparisons.
   Run with no personal Mirlo instance open. Do not interact with the test window.
 #>
 #Requires -Version 7.4
@@ -13,6 +15,11 @@ param(
     [string]$ExePath = (Join-Path $env:TEMP 'mirlo-target\debug\mirlo.exe'),
     [string]$BaselinePath,
     [ValidateRange(1,10)][int]$Rounds = 1,
+    [string]$RendererPath,
+    [string]$BaselineRendererPath,
+    [switch]$Playback,
+    [switch]$DisableSavings,
+    [switch]$Breakdown,
     [switch]$Extended
 )
 $ErrorActionPreference = 'Stop'
@@ -28,6 +35,33 @@ $builds = [ordered]@{ Current = (Resolve-Path -LiteralPath $ExePath).Path }
 if ($BaselinePath) { $builds['Baseline'] = (Resolve-Path -LiteralPath $BaselinePath).Path }
 $names = @('mirlo') + @($builds.Values | ForEach-Object {[IO.Path]::GetFileNameWithoutExtension($_)})
 
+if ($Playback -and !$RendererPath) {
+    $RendererPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../app/src-tauri')).Path
+}
+# Use a disposable renderer copy for synthetic playback. Each executable
+# gets the matching bridge and extensions. A normal idle run stays embedded.
+function Get-MirloBenchmarkRenderer([string]$Build, [string]$Profile) {
+    $source = if ($Build -eq 'Current') { $RendererPath } else { $BaselineRendererPath }
+    if (!$Playback) {
+        if (!$source) {return $null}
+        return (Resolve-Path -LiteralPath $source).Path
+    }
+    if (!$source) { throw 'Specify -BaselineRendererPath for synthetic playback with a baseline.' }
+    $source = (Resolve-Path -LiteralPath $source).Path
+    $bridge = [IO.File]::ReadAllText((Join-Path $source 'src/bridge.js'))
+    $marker = 'const findVideo = () => '
+    if ($bridge.Split($marker, [StringSplitOptions]::None).Length -ne 2) {
+        throw 'The renderer does not have the expected active video selector.'
+    }
+    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'tests/silent-playback.js'))
+    $root = Join-Path $Profile 'renderer'
+    $null = [IO.Directory]::CreateDirectory((Join-Path $root 'src'))
+    Copy-Item -LiteralPath (Join-Path $source 'plugins') -Destination $root -Recurse
+    $bridge = $bridge.Replace($marker, ($marker + 'mirloTestMedia || '))
+    [IO.File]::WriteAllText((Join-Path $root 'src/bridge.js'), "let mirloTestMedia;`n$bridge`n$fixture")
+    return $root
+}
+
 function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
     if (Get-Process -Name $names -ErrorAction SilentlyContinue) {
         throw 'Close other instances of Mirlo before running the idle benchmark.'
@@ -39,6 +73,7 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
         $log = Join-Path $profile.FullName 'logs\mirlo.log'
         $config = @{
             version = 4
+            reduce_background_usage = !$DisableSavings
             update_check = $false
             hotkeys_enabled = $false
             notifications = $false
@@ -46,10 +81,17 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
             resume_playback = $false
             close_to_tray = $true
         }
-        [IO.File]::WriteAllText((Join-Path $profile.FullName 'config.json'), ($config | ConvertTo-Json))
+        if ($Playback) {
+            $config.plugins = @{
+                'disable-autoplay' = @{enabled=$false}
+                'synced-lyrics' = @{onDemand=$true}
+            }
+        }
+        $renderer = Get-MirloBenchmarkRenderer $Build $profile.FullName
+        [IO.File]::WriteAllText((Join-Path $profile.FullName 'config.json'), ($config | ConvertTo-Json -Depth 5))
         $launch = @{
             FilePath = $builds[$Build]
-            Environment = @{MIRLO_DATA_DIR=$profile.FullName; MIRLO_DEV_SRC=$null; MIRLO_DEBUG_PORT=$null}
+            Environment = @{MIRLO_DATA_DIR=$profile.FullName; MIRLO_DEV_SRC=$renderer; MIRLO_DEBUG_PORT=$null}
             PassThru = $true
             WindowStyle = 'Hidden'
         }
@@ -62,7 +104,19 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
             }
         } until ((Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -SimpleMatch 'state: bridge-ready' -Quiet))
         $ready = $clock.ElapsedMilliseconds
-        $visible = & $measure -ProcessId $process.Id -SampleSeconds 15,25 -Scenario Visible -PassThru
+        if ($Playback) {
+            do {
+                Start-Sleep -Milliseconds 100
+                if ($process.HasExited -or $clock.Elapsed.TotalSeconds -gt 45 -or
+                    (Select-String -LiteralPath $log -SimpleMatch 'benchmark-failed' -Quiet)) {
+                    throw 'The synthetic media clock did not start.'
+                }
+            } until (Select-String -LiteralPath $log -SimpleMatch 'benchmark-playing-1' -Quiet)
+        }
+        $visible = & $measure -ProcessId $process.Id -SampleSeconds 15,25 -Scenario Visible -PassThru -IncludeProcesses:$Breakdown
+        if ($Playback -and !(Select-String -LiteralPath $log -SimpleMatch 'benchmark-playing-22' -Quiet)) {
+            throw 'Playback did not advance with the window visible.'
+        }
         $process.Refresh()
         $handle = $process.MainWindowHandle
         if (![MirloBenchmarkWindow]::IsWindowVisible($handle) -or !$process.CloseMainWindow()) {
@@ -73,22 +127,55 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
             throw 'The test player did not stay in the tray.'
         }
         $samples = if ($Extended) { 38,53,88,118 } else { 38,53 }
-        $hidden = & $measure -ProcessId $process.Id -SampleSeconds $samples -Scenario Hidden -PassThru
+        $hidden = & $measure -ProcessId $process.Id -SampleSeconds $samples -Scenario Hidden -PassThru -IncludeProcesses:$Breakdown
+        if ($Playback) {
+            $checkpoint = if ($Extended) {142} else {77}
+            if (!(Select-String -LiteralPath $log -SimpleMatch "benchmark-playing-$checkpoint" -Quiet) -or
+                (Select-String -LiteralPath $log -SimpleMatch 'benchmark-paused','background: idle=true' -Quiet)) {
+                throw 'Playback paused, stalled or entered idle in the tray.'
+            }
+        }
         $before = Select-String -LiteralPath $log -SimpleMatch 'background: idle=' | Select-Object -Last 1
         $entered = $before.Line -like '*background: idle=true*'
+        $controller = Select-String -LiteralPath $log -SimpleMatch 'background: visible=' | Select-Object -Last 1
+        $lowTarget = [bool](Select-String -LiteralPath $log -SimpleMatch 'background: low memory target=true' -Quiet)
+        if (($Playback -or $DisableSavings) -and ($controller -or $lowTarget)) {
+            throw 'Unexpected WebView visibility or memory change while the player should stay active.'
+        }
+        if ($Build -eq 'Current' -and !$Playback -and !$DisableSavings -and !$controller) {
+            throw 'The idle player did not hide its WebView.'
+        }
+        if ($controller -and $controller.Line -notlike '*visible=false*') {
+            throw 'The hidden WebView returned to visible before the window was shown.'
+        }
         $second = Start-Process @launch
         if (!$second.WaitForExit(5000)) {throw 'Single instance restore failed.'}
         Start-Sleep -Seconds 2
         if (![MirloBenchmarkWindow]::IsWindowVisible($handle)) {throw 'The test player did not return.'}
         $after = Select-String -LiteralPath $log -SimpleMatch 'background: idle=' | Select-Object -Last 1
         $left = $after.LineNumber -gt $before.LineNumber -and $after.Line -like '*background: idle=false*'
-        if ($Build -eq 'Current' -and (!$entered -or !$left)) {throw 'Missing idle or restore event.'}
+        if ($controller) {
+            $restored = Select-String -LiteralPath $log -SimpleMatch 'background: visible=true' | Select-Object -Last 1
+            if ($restored.LineNumber -le $controller.LineNumber) {throw 'The WebView did not return with its window.'}
+        }
+        if (Select-String -LiteralPath $log -SimpleMatch 'background: controller visibility unavailable' -Quiet) {
+            throw 'The WebView controller could not apply the visibility change.'
+        }
+        if ($Breakdown) {
+            foreach ($sample in $visible[-1],$hidden[1],$hidden[3]) {
+                if (!$sample) {continue}
+                $when = if ($sample.Scenario -eq 'Hidden') { $sample.SampleSeconds + 2 } else { $sample.SampleSeconds }
+                Write-Host "$($sample.Scenario) at $when s"
+                Write-Host ($sample.Processes | Format-Table -AutoSize | Out-String)
+            }
+        }
         if (Select-String -LiteralPath $log -SimpleMatch 'memory target unavailable' -Quiet) {
             Write-Warning 'WebView2 memory target unavailable. Only renderer optimizations are active.'
         }
         $metrics = [ordered]@{
             Build = $Build
             Round = $Round
+            SyntheticPlayback = [bool]$Playback
             BridgeMs = $ready
             VisibleMiB = $visible[-1].PrivateMB
             HiddenMiB = $hidden[1].PrivateMB
@@ -96,12 +183,21 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
             HiddenCpuPercent = $hidden[1].CpuPercentOfOneCore
             EnteredIdle = $entered
             LeftIdle = $left
+            ControllerRestored = [bool]$controller
+            LowMemoryTargetRequested = $lowTarget
         }
         if ($Extended) {
             $metrics['Hidden120MiB'] = $hidden[-1].PrivateMB
             $metrics['Hidden120CpuPercent'] = $hidden[-1].CpuPercentOfOneCore
         }
         [pscustomobject]$metrics
+        if ($Build -eq 'Current' -and !$Playback -and !$DisableSavings -and (!$entered -or !$left)) {throw 'Missing idle or restore event.'}
+        if ($DisableSavings -and $entered) {throw 'Unexpected idle mode with savings disabled.'}
+    } catch {
+        if (Test-Path -LiteralPath $log) {
+            (Select-String -LiteralPath $log -Pattern 'background: (?:idle|visible)=(?:true|false)|background: controller visibility unavailable|state: (?:bridge-ready|play-or-paused|benchmark-[a-z0-9-]+)' -AllMatches).Matches.Value | Select-Object -Last 24 | Write-Host
+        }
+        throw
     } finally {
         foreach ($instance in @($second,$process)) {
             if ($instance) {

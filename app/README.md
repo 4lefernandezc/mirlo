@@ -114,9 +114,9 @@ or captures without checking for account details, playback metadata and paths.
 From the repository root, use PowerShell 7.4 or later and a debug build.
 Exit Mirlo in the tray first. The benchmark starts the executable directly
 with a new temporary profile for each run. It loads the official home page
-without signing in or starting playback. It disables update checks, global
-hotkeys, notifications and Discord. It clears `MIRLO_DEV_SRC` and
-`MIRLO_DEBUG_PORT` for child processes. Leave the test window alone.
+without signing in. It disables update checks, global hotkeys, notifications,
+Discord, restoration and remote debugging. By default, the benchmark runs
+the embedded scripts with playback stopped. Leave the test window alone.
 
 ```powershell
 ./tools/benchmark-idle.ps1 -Rounds 2
@@ -126,14 +126,39 @@ hotkeys, notifications and Discord. It clears `MIRLO_DEV_SRC` and
 The default executable is `$env:TEMP\mirlo-target\debug\mirlo.exe`.
 `-ExePath` overrides it. Supply an existing comparison binary with
 `-BaselinePath` to alternate run order. A run takes about 85 seconds per
-binary. `-Extended` adds 65 seconds. Each current build must enter savings
+binary. `-Extended` adds 65 seconds. A standard idle run must enter savings
 and leave it when the benchmark restores the same window via a second launch.
+
+- `-DisableSavings` runs the same executable without the 30-second idle policy.
+- `LowMemoryTargetRequested` records a successful request for a lower
+  target during the run. `ControllerRestored` records a hide and restore
+  of the WebView. Both should stay false during playback. These fields
+  depend on log entries that may be missing in older comparison builds.
+- `-Breakdown` prints per-process memory, CPU and page-fault deltas. Page
+  faults include pages that Windows can recover without a disk read.
+- `-RendererPath ./app/src-tauri` runs edited bridge and extension sources
+  with the existing binary, using the fast development loop.
+- `-Playback` tests a muted video element with three minutes of silent PCM
+  generated locally. It uses a temporary copy of the current renderer and
+  substitutes the test element in the active-video selector. It leaves the
+  service's media elements untouched. Lyrics are on demand and the automatic
+  pause extension is disabled in this profile. The test checks media time
+  with the window visible and hidden and fails on pauses or idle entry.
+  For comparisons, supply the previous build's matching `app/src-tauri` tree
+  with `-BaselineRendererPath` and its executable with `-BaselinePath`.
+
+```powershell
+./tools/benchmark-idle.ps1 -Playback -Breakdown
+./tools/benchmark-idle.ps1 -Playback -BaselinePath "$env:TEMP\mirlo-baseline.exe" -BaselineRendererPath "$env:TEMP\mirlo-baseline-src"
+./tools/benchmark-idle.ps1 -DisableSavings -Extended
+```
 
 - `BridgeMs` measures time to the first bridge-ready log entry. The home
   page may still be loading.
 - `VisibleMiB` and `HiddenMiB` sum private working sets across the app and
-  its descendants 25 seconds after bridge startup and 55 seconds after
-  hiding. Extended runs also sample after 120 seconds in the tray.
+  its descendants 25 seconds after bridge startup (or after the first
+  second of synthetic playback) and 55 seconds after hiding. Extended runs
+  also sample after 120 seconds in the tray.
 - CPU values are percentages of one logical core during seconds 15–25
   visible and 40–55 hidden. Extended runs add seconds 90–120 hidden.
   Only processes present at both ends of an interval count toward CPU.
@@ -152,20 +177,52 @@ if a measured root process ID is reused.
 
 ### Windows idle measurements
 
-One paired `-Extended` run compared debug builds of 0.1.14 (`171a8e0`) and
-the version with background savings enabled. Both loaded the official home
-page in fresh profiles on the same Windows machine, with playback stopped.
+The comparisons used Windows debug builds and a new signed-out profile
+for each run. Both builds loaded the official home page. The idle comparison
+used `-Extended`. The playback comparison used `-Playback` and matching
+renderer sources. The second playback pair added `-Extended -Breakdown`
+and reversed the run order. Memory is the private working set of the whole
+process tree. CPU percentages refer to one logical core.
 
-| Scenario | 0.1.14 private MiB | Savings enabled private MiB | 0.1.14 CPU | Savings enabled CPU |
+| Scenario | `222d14b` MiB | Current MiB | `222d14b` CPU | Current CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Stopped, visible at 25 s | 387.5 | 398.8 | 0.78% | 1.87% |
+| Stopped, tray at 55 s | 175.5 | 285.2 | 0.73% | 5.21% |
+| Stopped, tray at 120 s | 71.1 | 282.5 | 0.94% | 0.36% |
+| Local PCM, visible at 25 s | 379.2 | 410.1 | 3.43% | 3.44% |
+| Local PCM, tray at 55 s | 301.3 | 302.3 | 7.09% | 8.86% |
+| Extended PCM, visible at 25 s | 408.7 | 409.8 | 3.59% | 4.54% |
+| Extended PCM, tray at 55 s | 291.7 | 288.1 | 7.50% | 2.92% |
+| Extended PCM, tray at 120 s | 292.2 | 290.1 | 3.02% | 2.66% |
+
+The current policy kept more memory resident with playback stopped. CPU
+was lower at two minutes in the tray and higher in the earlier interval.
+In a separate `-Extended -Breakdown` run, WebView2 accounted for the 3.75%
+CPU at 55 seconds with no low-memory request. At 120 seconds the total
+was 0.10% CPU and 283.4 MiB. The native process used 5.0 MiB at both samples.
+
+These runs do not establish a reduction in total memory with the window
+visible or during playback. Synthetic playback checks media progress
+without account data, streaming, video decoding or real track transitions.
+
+An earlier paired `-Extended` run compared 0.1.14 (`171a8e0`) with the first
+background policy (`222d14b`). That policy requested a lower WebView2
+memory target on every idle transition.
+
+| Scenario | 0.1.14 MiB | `222d14b` MiB | 0.1.14 CPU | `222d14b` CPU |
 | --- | ---: | ---: | ---: | ---: |
 | Visible at 25 s | 399.2 | 398.3 | 1.88% | 1.25% |
 | In tray at 55 s | 276.4 | 163.7 | 1.04% | 1.98% |
 | In tray at 120 s | 272.8 | 64.6 | 0.78% | 2.03% |
 
-The hidden window used less resident memory and more CPU in this run.
-Percentages refer to one logical core. These measurements cover a signed-out,
-idle Windows session only. They do not establish performance during playback,
-battery life, startup speed or Linux memory use.
+### Lyrics cache check
+
+`node --test tools/tests/lyrics.test.mjs` includes a queue of 30 synthetic
+searches with ten 8,192-character results each. All 300 results reach the
+caller. The cache retains 245,760 text characters from the last three searches,
+down from 2,457,600 with the previous 30-entry cache. The 90% reduction
+applies only to retained text in this fixture. It excludes the active panel,
+JavaScript object overhead and the WebView process.
 
 ## Checks
 

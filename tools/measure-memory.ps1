@@ -28,6 +28,7 @@ param(
     [ValidateRange(1, 1440)][int[]]$SampleMinutes,
     [ValidateSet('Visible', 'Hidden', 'Paused', 'Unspecified')][string]$Scenario = 'Unspecified',
     [switch]$PassThru,
+    [switch]$IncludeProcesses,
     [switch]$KeepRunning
 )
 
@@ -54,7 +55,7 @@ if ($ExePath) {
 $rootCreated = @{}
 function Get-ProcessTreeMemory {
     # Overlapping process trees and reused parent identifiers must not double-count a PID.
-    $all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,UserModeTime,KernelModeTime
+    $all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,UserModeTime,KernelModeTime,PageFaults
     $processes = @{}
     $byParent = @{}
     foreach ($proc in $all) {
@@ -98,6 +99,7 @@ function Get-ProcessTreeMemory {
                 PID       = $procId
                 Name      = $r.Name
                 Created   = $proc.CreationDate
+                PageFaults = [long]$proc.PageFaults
                 CpuTicks  = [long]$proc.KernelModeTime + [long]$proc.UserModeTime
                 PrivateMB = [math]::Round([double]$r.WorkingSetPrivate / 1MB, 1)
                 TotalMB   = [math]::Round([double]$r.WorkingSet / 1MB, 1)
@@ -138,6 +140,18 @@ foreach ($at in $seconds) {
     $sample = $clock.Elapsed.Ticks
     $rows = @(Get-ProcessTreeMemory)
     $cpu = Get-IntervalCpu $previous $rows ($sample - $lastSample)
+    if ($IncludeProcesses) {
+        $details = foreach ($row in $rows) {
+            $prior = $previous[$row.PID]
+            [pscustomobject]@{
+                Id = $row.PID
+                Process = $row.Name
+                PrivateMiB = $row.PrivateMB
+                CpuPercentOfOneCore = Get-IntervalCpu $previous @($row) ($sample - $lastSample)
+                PageFaults = if ($prior -and $prior.Created -eq $row.Created) { $row.PageFaults - $prior.PageFaults }
+            }
+        }
+    }
     $lastSample = $sample
     $previous = @{}
     foreach ($item in $rows) { $previous[$item.PID] = $item }
@@ -145,7 +159,7 @@ foreach ($at in $seconds) {
     $privSum = [math]::Round(($rows | Measure-Object PrivateMB -Sum).Sum, 1)
     $totalSum = [math]::Round(($rows | Measure-Object TotalMB -Sum).Sum, 1)
     if ($PassThru) {
-        [pscustomobject]@{
+        $result = [ordered]@{
             Scenario = $Scenario
             SampleSeconds = $at
             ProcessCount = $rows.Count
@@ -153,6 +167,8 @@ foreach ($at in $seconds) {
             PrivateMB = $privSum
             TotalMB = $totalSum
         }
+        if ($IncludeProcesses) { $result['Processes'] = @($details) }
+        [pscustomobject]$result
     } else {
         $rows | Format-Table PID, Name, PrivateMB, TotalMB -AutoSize
         if ($null -ne $cpu) { Write-Host "CPU (one logical core): $cpu%" }

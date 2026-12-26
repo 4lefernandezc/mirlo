@@ -79,7 +79,7 @@ impl PlayerState {
             })
     }
 
-    pub fn report(&mut self, kind: &str, data: &Value, remember: bool) -> Option<PlaybackState> {
+    pub fn report(&mut self, kind: &str, data: Value, remember: bool) -> Option<&PlaybackState> {
         if !remember {
             self.resumable = None;
         }
@@ -88,7 +88,7 @@ impl PlayerState {
                 self.current = None;
                 return None;
             }
-            _ if is_media_report(kind) => self.current = Some(data.clone()),
+            _ if is_media_report(kind) => self.current = Some(data),
             _ => return None, // Control messages never replace media snapshots.
         }
         // The tray and sleep timer still need the current track in a discreet
@@ -96,9 +96,8 @@ impl PlayerState {
         if !remember {
             return None;
         }
-        let snapshot = from_player_state(data)?;
-        self.resumable = Some(snapshot.clone());
-        Some(snapshot)
+        let snapshot = from_player_state(self.current.as_ref()?)?;
+        Some(self.resumable.insert(snapshot))
     }
 }
 
@@ -140,9 +139,9 @@ pub fn save(state: &PlaybackState) {
     }
 }
 
-/// Writes the state at most once per `SAVE_THROTTLE` (mirror during play).
-pub fn save_throttled(state: &PlaybackState) {
-    let should_save = LAST_SAVE
+/// Only copy a snapshot out of the player lock when a write is due.
+pub fn save_due() -> bool {
+    LAST_SAVE
         .lock()
         .map(|mut last| {
             let now = Instant::now();
@@ -155,10 +154,7 @@ pub fn save_throttled(state: &PlaybackState) {
                 false
             }
         })
-        .unwrap_or(false);
-    if should_save {
-        save(state);
-    }
+        .unwrap_or(false)
 }
 
 /// Reads the saved resume state, if any (missing/invalid files return None).
@@ -177,19 +173,39 @@ mod tests {
         let mut state = PlayerState::default();
         let mut song = serde_json::json!({"title":"One","time":1,"paused":false});
         assert!(state.tray_changed("play-or-paused", &song));
-        state.report("play-or-paused", &song, false);
+        state.report("play-or-paused", song.clone(), false);
         assert!(state.is_playing());
         song["time"] = serde_json::json!(2);
         assert!(!state.tray_changed("time-changed", &song));
         song["ended"] = json!(true);
         assert!(state.tray_changed("time-changed", &song));
-        state.report("time-changed", &song, false);
+        state.report("time-changed", song.clone(), false);
         assert!(!state.is_playing());
         song["title"] = json!("Two");
         assert!(state.tray_changed("time-changed", &song));
         assert!(!state.tray_changed("resume-done", &song));
-        state.report("bridge-ready", &song, false);
+        state.report("bridge-ready", song.clone(), false);
         assert!(!state.is_playing());
+    }
+
+    #[test]
+    fn media_reports_move_the_payload_and_borrow_the_saved_snapshot() {
+        let mut player = PlayerState::default();
+        let song = json!({"videoId":"id","title":"sample","time":4,"paused":false});
+        let title = song["title"].as_str().unwrap().as_ptr();
+        let saved = player
+            .report("time-changed", song, true)
+            .unwrap()
+            .video_id
+            .as_ptr();
+        assert_eq!(
+            player.current.as_ref().unwrap()["title"]
+                .as_str()
+                .unwrap()
+                .as_ptr(),
+            title
+        );
+        assert_eq!(player.resumable.as_ref().unwrap().video_id.as_ptr(), saved);
     }
 
     #[test]
@@ -232,16 +248,22 @@ mod tests {
         let mut timer = crate::sleep_timer::SleepTimer::default();
         let normal = json!({"videoId":"normal","time":23,"duration":90,"paused":true});
         let private = json!({"videoId":"private","time":12,"duration":90,"paused":false});
-        assert!(player.report("track-loaded", &normal, true).is_some());
+        assert!(player
+            .report("track-loaded", normal.clone(), true)
+            .is_some());
         for kind in ["track-loaded", "time-changed", "play-or-paused", "seeked"] {
-            assert!(player.report(kind, &private, false).is_none());
+            assert!(player.report(kind, private.clone(), false).is_none());
             assert!(player.resumable.is_none());
         }
         let snapshot = timer.set("track", player.current.as_ref(), 0).unwrap();
         assert_eq!(snapshot["videoId"], "private");
-        assert!(player.report("resume-done", &private, true).is_none());
+        assert!(player
+            .report("resume-done", private.clone(), true)
+            .is_none());
         assert!(player.resumable.is_none());
-        assert!(player.report("time-changed", &normal, true).is_some());
+        assert!(player
+            .report("time-changed", normal.clone(), true)
+            .is_some());
     }
 
     #[test]
@@ -249,12 +271,15 @@ mod tests {
         let mut player = PlayerState::default();
         let mut timer = crate::sleep_timer::SleepTimer::default();
         let song = json!({"videoId": "song", "time": 94, "paused": true, "duration": 210});
-        let saved = player.report("play-or-paused", &song, true).unwrap();
+        let saved = player
+            .report("play-or-paused", song.clone(), true)
+            .unwrap()
+            .clone();
         assert_eq!(saved.position, 94.0);
         assert!(saved.paused);
         let ack = json!({"videoId": "song", "ok": true, "reason": "done"});
-        assert!(player.report("resume-done", &ack, true).is_none());
-        assert!(player.report("unknown", &song, true).is_none());
+        assert!(player.report("resume-done", ack, true).is_none());
+        assert!(player.report("unknown", song.clone(), true).is_none());
         assert_eq!(player.current.as_ref(), Some(&song));
         assert!(timer.set("track", player.current.as_ref(), 0).is_ok());
         for (kind, data) in [
@@ -268,7 +293,7 @@ mod tests {
             ),
             ("bridge-ready", json!({})),
         ] {
-            assert!(player.report(kind, &data, true).is_none());
+            assert!(player.report(kind, data, true).is_none());
             assert!(timer.set("track", player.current.as_ref(), 0).is_err());
             assert_eq!(player.resumable.as_ref(), Some(&saved));
         }

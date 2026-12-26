@@ -188,13 +188,29 @@ __MIRLO_PLUGINS__.register('video-toggle', {
     }
   },
 
+  coverUrl(thumbnails, width, scale) {
+    // Preserve the service's sizing parameters and match the display in
+    // device pixels. Keep the page's image if the player isn't laid out.
+    if (!(width > 0)) return null;
+    const pixels = width * scale;
+    let fit, largest;
+    for (const item of thumbnails) {
+      if (!item?.url || !(item.width > 0)) continue;
+      if (item.width >= pixels && (!fit || item.width < fit.width)) fit = item;
+      if (!largest || item.width > largest.width) largest = item;
+    }
+    return (fit || largest)?.url;
+  },
+
   async onPlayerApiReady(api, ctx) {
     this.api = api;
     const config = this.config;
 
+    if (config.forceHide || config.mode === 'native' || config.mode === 'disabled') return;
     // Mirlo: `#player` can render after the YouTube player element appears
     // (upstream runs in a later injection phase); wait for the container.
     const playerContainer = await __MIRLO_PLUGINS__.waitForElement('#player');
+    if (ctx !== this.ctx) return;
 
     // Upstream imports `precise-volume`'s moveVolumeHud directly; here the
     // hook is resolved through the plugin host when that plugin is enabled.
@@ -235,17 +251,16 @@ __MIRLO_PLUGINS__.register('video-toggle', {
 
     const forceThumbnail = (img) => {
       const thumbnails = this.api?.getPlayerResponse()?.videoDetails?.thumbnail?.thumbnails ?? [];
-      if (thumbnails && thumbnails.length > 0) {
-        const thumbnail = thumbnails.at(-1)?.url.split('?')[0];
-        if (thumbnail) img.src = thumbnail;
-      }
+      const width = img.clientWidth || player?.clientWidth;
+      const url = this.coverUrl(thumbnails, width, window.devicePixelRatio || 1);
+      if (url && url !== img.src) img.src = url;
     };
 
-    const setVideoState = (showVideo) => {
-      if (this.config) {
+    const setVideoState = (showVideo, remember = false) => {
+      if (remember && this.config.hideVideo !== !showVideo) {
         this.config.hideVideo = !showVideo;
+        this.ctx.setConfig({ hideVideo: !showVideo }).catch(() => {});
       }
-      this.ctx.setConfig({ hideVideo: !showVideo }).catch(() => {});
 
       const checkboxElement = document.querySelector('.video-switch-button-checkbox');
       if (checkboxElement) checkboxElement.checked = !this.config?.hideVideo;
@@ -269,7 +284,7 @@ __MIRLO_PLUGINS__.register('video-toggle', {
     };
 
     checkbox.addEventListener('change', (e) => {
-      setVideoState(e.target.checked);
+      setVideoState(e.target.checked, true);
     });
 
     let showButton = true;
@@ -294,8 +309,7 @@ __MIRLO_PLUGINS__.register('video-toggle', {
         if (!songImage) {
           return;
         }
-        // Switch to high-res thumbnail
-        forceThumbnail(songImage);
+        if (this.config.hideVideo) forceThumbnail(songImage);
         // Show toggle button
         showButton = true;
         applyShowButton();
@@ -328,6 +342,7 @@ __MIRLO_PLUGINS__.register('video-toggle', {
             }
           }
         });
+        this.modeObserver = playbackModeObserver;
         playbackModeObserver.observe(player, {
           attributeFilter: ['playback-mode'],
         });
@@ -353,6 +368,7 @@ __MIRLO_PLUGINS__.register('video-toggle', {
           }
         }
       });
+      this.thumbnailObserver = playbackModeObserver;
       playbackModeObserver.observe(thumbnail, { attributeFilter: ['src'] });
     };
 
@@ -405,6 +421,10 @@ __MIRLO_PLUGINS__.register('video-toggle', {
 
   stop() {
     this.offVideo?.();
+    this.offVideo = this.ctx = this.api = null;
+    this.modeObserver?.disconnect();
+    this.thumbnailObserver?.disconnect();
+    this.modeObserver = this.thumbnailObserver = null;
     if (this.reattachObserver) {
       this.reattachObserver.disconnect();
       this.reattachObserver = null;

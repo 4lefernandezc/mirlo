@@ -8,8 +8,7 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 - **Reduce background activity** in General. After 30 seconds hidden or
   minimized without playback, Mirlo pauses player discovery and lyrics
-  lookups. On Windows it also requests a lower WebView2 memory target when
-  supported. Showing the player or resuming playback restores activity.
+  lookups. Showing the player or resuming playback restores activity.
 - **Quick settings** in the native tray menu for background activity,
   discreet sessions and sleep timers of 15, 30 or 60 minutes.
 - A Windows benchmark for startup, memory and CPU use in an isolated
@@ -22,6 +21,19 @@ Implemented changes by version. `[Unreleased]` is not included in published down
   trigger periodic preference reads.
 - The shell waits for media, window or timer events between updates.
   Settings stops checking the countdown while hidden or when the timer is off.
+- On Windows, Mirlo stops rendering the WebView2 surface while idle and
+  ignores focus transfers to a hidden parent. Playback keeps its surface.
+  Mirlo requests a lower WebView2 memory target for up to 50 seconds only
+  when Windows reports low available memory on entering idle.
+- Playback updates reuse the incoming report. Mirlo copies the resume
+  snapshot for periodic saves only when a write is due.
+- The renderer shares media event listeners, defers offscreen thumbnails
+  and skips constructing unused video controls. The custom switch picks
+  artwork sized for the display.
+- Synced lyrics cache up to six searches within a shared text limit,
+  release hidden panel elements and locate the active line by binary search.
+- The Windows benchmark adds silent playback, process-level measurements
+  and a comparison with background savings disabled.
 
 ## [0.1.14] - 2026-12-21
 

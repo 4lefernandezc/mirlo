@@ -120,6 +120,9 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   nativeContainers: null,
   nativeObserver: null,
   searchCache: new Map(),
+  cachedChars: 0,
+  maxCachedChars: 256 * 1024,
+  maxSearches: 6,
 
   // --- parsers/lrc.ts (upstream) ----------------------------------------
   LRC: {
@@ -238,36 +241,68 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   },
 
   // --- providers/LRCLib.ts (upstream, reduced) ---------------------------
-  // LRCLib takes 1–6 s per search, so the raw responses are cached (and
-  // in-flight requests shared) by query: the next queue track is prefetched
-  // while the current one plays, and a repeated track costs nothing.
+  // Share pending requests with prefetch. Retain only fields needed for
+  // matching and display, with limits on both entries and string lengths.
   canSearch() {
     return !this.idle && !__MIRLO_PLUGINS__.isDiscreet() &&
       (!this.config?.onDemand || this.panel?.style.display === 'flex');
   },
 
+  dropSearch(key) {
+    const entry = this.searchCache.get(key);
+    if (!entry) return;
+    this.searchCache.delete(key);
+    this.cachedChars -= entry.chars;
+    entry.controller?.abort();
+  },
+
+  clearSearches() {
+    for (const key of this.searchCache.keys()) this.dropSearch(key);
+  },
+
   cachedSearch(params) {
     if (!this.canSearch()) return Promise.reject(new Error('Lyrics lookup suspended'));
     const key = params.toString();
-    if (!this.searchCache.has(key)) {
-      const request = this.requestSearch(params);
-      this.searchCache.set(key, request);
-      // Failures must not stick: the next attempt has to hit the network.
-      request.catch(() => {
-        if (this.searchCache.get(key) === request) this.searchCache.delete(key);
-      });
-      if (this.searchCache.size > 30) this.searchCache.delete(this.searchCache.keys().next().value);
+    const hit = this.searchCache.get(key);
+    if (hit) {
+      this.searchCache.delete(key);
+      this.searchCache.set(key, hit);
+      return hit.request;
     }
-    return this.searchCache.get(key);
+    const entry = {controller: new AbortController(), chars: 0};
+    this.searchCache.set(key, entry);
+    if (this.searchCache.size > this.maxSearches) this.dropSearch(this.searchCache.keys().next().value);
+    entry.request = this.requestSearch(params, entry.controller.signal).then(data => {
+      if (!Array.isArray(data)) throw new Error('Invalid lyrics response');
+      const matches = data.map(({artistName, trackName, duration, instrumental, syncedLyrics, plainLyrics}) =>
+        ({artistName, trackName, duration, instrumental, syncedLyrics, plainLyrics}));
+      if (this.searchCache.get(key) !== entry) return matches;
+      entry.controller = null;
+      // Oversized results still reach the caller, but never displace the cache.
+      const chars = matches.reduce((total, item) => total + (item.artistName?.length || 0) +
+        (item.trackName?.length || 0) + (item.syncedLyrics?.length || 0) +
+        (item.plainLyrics?.length || 0), key.length);
+      if (chars > this.maxCachedChars || matches.length > 100) {
+        this.dropSearch(key);
+      } else {
+        entry.chars = chars;
+        this.cachedChars += chars;
+        while (this.cachedChars > this.maxCachedChars) this.dropSearch(this.searchCache.keys().next().value);
+      }
+      return matches;
+    }).catch(error => {
+      if (this.searchCache.get(key) === entry) this.dropSearch(key);
+      throw error;
+    });
+    return entry.request;
   },
 
-  async requestSearch(params) {
+  async requestSearch(params, signal) {
     const baseUrl = 'https://lrclib.net';
     const clientHeader = {
       // Descriptive client header LRCLib asks for; no version so it cannot go stale.
       'Lrclib-Client': 'Mirlo (https://github.com/4lefernandezc/mirlo)',
     };
-    const signal = this.requests.signal;
     let lastError = null;
     // LRCLib answers 503 "ServerOverloaded ... retry in a moment" under
     // load; retry briefly before giving up.
@@ -439,9 +474,26 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     this.restoreNativePlain();
   },
 
+  buildLine(line, index) {
+    const el = document.createElement('div');
+    el.className = 'mirlo-lyrics-line';
+    el.textContent = line.text;
+    el.style.animationDelay = `${Math.min(index, 24) * 22}ms`;
+    el.dataset.time = String(line.timeInMs);
+    return el;
+  },
+
+  onLineClick(event) {
+    const line = event.target.closest?.('.mirlo-lyrics-line');
+    if (line && event.currentTarget.contains(line)) this.seekTo(Number(line.dataset.time));
+  },
+
   enhanceNativeShelf() {
     const shelf = this.findNativeShelf();
-    if (!shelf) return;
+    if (!shelf) {
+      if (this.nativeContainers) this.removeNativeContainer();
+      return;
+    }
 
     if (this.state !== 'ready' || !this.lines?.length) {
       // While lyrics resolve, keep the native plain blob hidden: it would
@@ -491,16 +543,13 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
       container.style.cssText =
         'white-space:pre-wrap;padding:0 0 12px;' +
         `font-size:${this.config.fontSize}px;font-family:${computed.fontFamily};line-height:1.6;`;
+      container.addEventListener('click', this.onLineClick);
       container.addEventListener('mouseenter', () => (this.hoverLock = true));
       container.addEventListener('mouseleave', () => (this.hoverLock = false));
 
       const lines = [];
       this.lines.forEach((line, i) => {
-        const lineEl = document.createElement('div');
-        lineEl.className = 'mirlo-lyrics-line';
-        lineEl.textContent = line.text;
-        lineEl.style.animationDelay = `${Math.min(i, 24) * 22}ms`;
-        lineEl.addEventListener('click', () => this.seekTo(line.timeInMs));
+        const lineEl = this.buildLine(line, i);
         container.appendChild(lineEl);
         lines.push(lineEl);
       });
@@ -595,6 +644,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
 
     const body = document.createElement('div');
     body.id = 'mirlo-lyrics-body';
+    body.addEventListener('click', this.onLineClick);
     body.style.cssText = 'flex:1;overflow-y:auto;padding:10px 14px;';
     body.addEventListener('mouseenter', () => (this.hoverLock = true));
     body.addEventListener('mouseleave', () => (this.hoverLock = false));
@@ -659,7 +709,17 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     if (show) {
       this.renderBody();
       if (this.state === 'idle') this.fetchLyrics();
-    } else if (this.config.onDemand) this.suspendLookups();
+    } else {
+      this.releasePanelLines();
+      if (this.config.onDemand) this.suspendLookups();
+    }
+  },
+
+  releasePanelLines() {
+    this.lineElements = null;
+    this.hoverLock = false;
+    const body = this.panel?.querySelector('#mirlo-lyrics-body');
+    if (body) body.textContent = '';
   },
 
   setBody(message) {
@@ -697,11 +757,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
 
     if (this.lines?.length) {
       this.lines.forEach((line, i) => {
-        const lineEl = document.createElement('div');
-        lineEl.className = 'mirlo-lyrics-line';
-        lineEl.textContent = line.text;
-        lineEl.style.animationDelay = `${Math.min(i, 24) * 22}ms`;
-        lineEl.addEventListener('click', () => this.seekTo(line.timeInMs));
+        const lineEl = this.buildLine(line, i);
         body.appendChild(lineEl);
         this.lineElements.push(lineEl);
       });
@@ -718,29 +774,28 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   },
 
   updateActive() {
+    if (!this.lines?.length || (!this.lineElements?.length && !this.nativeContainers?.length)) return;
     const video = this.findVideo();
-    if (!video || !this.lines?.length) return;
-
-    const sets = [
-      this.lineElements,
-      ...((this.nativeContainers || []).map((c) => c.lines)),
-    ].filter((set) => set?.length);
-    if (!sets.length) return;
-
+    if (!video) return;
     const timeMs = video.currentTime * 1000 - this.offsetMs;
-    let index = -1;
-    for (let i = 0; i < this.lines.length; i++) {
-      if (this.lines[i].timeInMs <= timeMs) index = i;
-      else break;
+    // The parser sorts by timestamp. Pick the last hit, including ties.
+    let lo = 0, hi = this.lines.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.lines[mid].timeInMs <= timeMs) lo = mid + 1;
+      else hi = mid;
     }
+    const index = lo - 1;
 
     // Empty lines are spacers (the injected intro line, or blank lines in the
     // file): nothing is being sung, so nothing is highlighted.
     const active = this.lines[index]?.text ? index : -1;
     if (active === this.activeIndex) return;
-    for (const set of sets) {
-      set[this.activeIndex]?.classList.remove('mirlo-active');
-      set[active]?.classList.add('mirlo-active');
+    this.lineElements?.[this.activeIndex]?.classList.remove('mirlo-active');
+    this.lineElements?.[active]?.classList.add('mirlo-active');
+    for (const container of this.nativeContainers || []) {
+      container.lines[this.activeIndex]?.classList.remove('mirlo-active');
+      container.lines[active]?.classList.add('mirlo-active');
     }
     this.activeIndex = active;
 
@@ -863,7 +918,6 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
         this.state = 'ready';
         this.lines = result.lines;
         this.plainLyrics = result.lyrics;
-        if (this.lines?.length) this.lines = this.lines.map((l) => ({ ...l }));
       }
     } catch (err) {
       if (token !== this.requestToken) return;
@@ -906,18 +960,14 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
 
   suspendLookups() {
     this.requestToken++;
-    this.requests?.abort();
-    this.requests = new AbortController();
-    this.searchCache.clear();
+    this.clearSearches();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.staleRetries = 0;
     this.state = 'idle';
-    this.lines = this.plainLyrics = this.trackId = this.lineElements = null;
+    this.lines = this.plainLyrics = this.trackId = null;
     this.activeIndex = -1;
-    this.hoverLock = false;
-    const body = this.panel?.querySelector('#mirlo-lyrics-body');
-    if (body) body.textContent = '';
+    this.releasePanelLines();
     this.offsetMs = 0;
     this.teardownNative();
     if (this.panel?.style.display === 'flex') this.renderBody();
@@ -943,7 +993,6 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
   async start(ctx) {
     this.idle = false;
     this.offsetMs = 0;
-    this.requests = new AbortController();
     this.ctx = ctx;
     this.config = await ctx.getConfig();
     this.state = 'idle';
@@ -978,8 +1027,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
 
   stop() {
     document.removeEventListener('videodatachange', this.videoDataChangeListener);
-    this.requests?.abort();
-    this.searchCache.clear();
+    this.clearSearches();
     this.trackId = null;
     this.api = null;
     for (const off of this.subscriptions || []) off();
@@ -994,8 +1042,7 @@ __MIRLO_PLUGINS__.register('synced-lyrics', {
     this.button = null;
     this.panel?.remove();
     this.panel = null;
-    this.lines = null;
-    this.lineElements = null;
+    this.lines = this.plainLyrics = this.lineElements = null;
     this.requestToken++;
   },
 });

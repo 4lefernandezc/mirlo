@@ -68,7 +68,9 @@ preference (system, Spanish or English) also takes effect on restart.
 the graphic EQ and profile schema. Unrelated hand-edited fields survive saves.
 Reset removes one extension's overrides and any associated lyric offsets.
 
-Playback state is mirrored at a throttled interval and flushed on exit/restart.
+The shell moves incoming media reports into the player state. It copies
+the resume snapshot out of the lock only when a periodic write is due
+(every 30 seconds) and flushes the latest resumable state on exit or restart.
 The timer sees the current media including ads and ended tracks. The resume
 file uses the last valid non-ad track, with an explicit position and pause
 state. Control acknowledgements leave both snapshots alone. A new bridge
@@ -96,13 +98,19 @@ Media listeners, playback controls and sleep timers remain available.
 A play event reconnects discovery immediately. Lyrics still respect
 on-demand and discreet settings.
 
-Windows also requests a low [WebView2 memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19)
-for up to 50 seconds after entering savings. The shell restores the normal
-target at the end of that interval or earlier on activation. The renderer
-can stay idle beyond that interval. The request is best effort. Linux and
-older Windows runtimes still use the renderer changes. Mirlo never suspends
-the official player. The service can continue running scripts and using the
-network in the background.
+On Windows the shell hides the [WebView2 controller](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller#get_isvisible)
+only after this grace period. Hiding it during playback can pause muted
+media. Resuming playback or restoring the window reactivates rendering.
+A focus transfer to the hidden parent window does not count as a restore.
+
+On entering idle the worker checks the [Windows low-memory signal](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-querymemoryresourcenotification)
+once. Only a positive result requests a low [WebView2 memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19).
+The worker restores the normal target after 50 seconds or when activity
+resumes, whichever comes first. A negative or failed check leaves the normal
+target in place without scheduling another check. The renderer can stay
+idle beyond that interval. Linux and older Windows runtimes still use the
+renderer changes. Mirlo never suspends the official player. The service
+can continue running scripts and using the network in the background.
 
 ## Bridge and permissions
 
@@ -153,6 +161,13 @@ The bridge installs document event hooks once and can turn the single
 inactivity interval on or off. Discovery groups bursts of DOM changes into
 one scan per 100 ms. Media and navigation events are handled directly. A
 ten-second fallback covers missed page changes while discovery is active.
+The bridge gives pending catalog and queue thumbnails browser loading hints
+and defers offscreen thumbnail rendering on supported engines. It preserves
+explicit loading policies. Custom video controls select cover artwork
+according to display size and pixel density. Native and disabled modes skip
+creating those extra controls. The host shares one capture listener per
+media event across subscribers.
+
 Extensions can use `activeVideo()` and `onVideoEvent(type, handler)` to follow
 replacement video elements while ignoring preloads. The API handle follows
 the current player without re-running plugin UI hooks. SponsorBlock cancels
@@ -168,7 +183,12 @@ JSON filters and bass boost. EQ bypass restores the direct path. Local profiles
 store bands, preamp and bass boost. The WebKitGTK offline audio test measures
 a synthetic PCM signal with neutral filters, −6 dB preamp and bypass.
 
-Lyrics use LRCLib with retries, cached searches and next-track prefetching.
+Lyrics use LRCLib with retries and next-track prefetching. The cache shares
+in-flight requests and retains up to six searches with a combined limit of
+262,144 UTF-16 code units for keys and text fields. Results over budget are
+still delivered. Closing the panel releases its rendered lines. Highlighting
+uses binary search over sorted timestamps and each container shares a single
+click handler.
 On-demand mode limits queries to the open Mirlo panel and disables prefetch.
 Timing corrections apply to highlighting and seeking, in steps of 250 ms.
 Timed lyrics replace compatible native Lyrics descriptions and also appear in

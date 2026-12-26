@@ -163,8 +163,8 @@ fn sync_webview_visibility(app: &AppHandle, visible: bool) {
     });
 }
 
-// Query only on entry, outside the UI thread. A failed query leaves the
-// browser's normal cache policy in place.
+// Query only on entry, outside the UI thread. A failed query uses the
+// shorter, ordinary idle window.
 #[cfg(windows)]
 fn low_physical_memory() -> bool {
     use windows::core::{Owned, BOOL};
@@ -232,7 +232,9 @@ fn set_memory_target(app: &AppHandle, low: bool) {
 // scripts. Give WebView2 a bounded window to reclaim resources, then let the
 // reduced renderer activity continue without sustained memory pressure.
 #[cfg(any(windows, test))]
-const TRIM_WINDOW: Duration = Duration::from_secs(50);
+const TRIM_WINDOW: Duration = Duration::from_secs(15);
+#[cfg(any(windows, test))]
+const PRESSURE_WINDOW: Duration = Duration::from_secs(50);
 
 #[cfg(any(windows, test))]
 #[derive(Default)]
@@ -250,7 +252,13 @@ impl MemoryTrim {
     ) -> (Option<bool>, Option<Duration>) {
         let was_low = self.0.is_some();
         if let Some(idle) = transition {
-            self.0 = (idle && pressure()).then_some(now + TRIM_WINDOW);
+            self.0 = idle.then(|| {
+                now + if pressure() {
+                    PRESSURE_WINDOW
+                } else {
+                    TRIM_WINDOW
+                }
+            });
         }
         if self.0.is_some_and(|at| at <= now) {
             self.0 = None;
@@ -439,39 +447,74 @@ mod tests {
         assert_eq!(trim.step(t, None, no_query), (None, None));
         assert_eq!(
             trim.step(t, Some(true), || true),
-            (Some(true), Some(TRIM_WINDOW))
+            (Some(true), Some(PRESSURE_WINDOW))
         );
         assert_eq!(
             trim.step(t + SECOND, None, no_query),
-            (None, Some(TRIM_WINDOW - SECOND))
+            (None, Some(PRESSURE_WINDOW - SECOND))
         );
+        assert_eq!(
+            trim.step(t + PRESSURE_WINDOW, None, no_query),
+            (Some(false), None)
+        );
+        assert_eq!(trim.step(t + PRESSURE_WINDOW, None, no_query), (None, None));
+        trim.step(t + PRESSURE_WINDOW, Some(true), || true);
+        assert_eq!(
+            trim.step(t + PRESSURE_WINDOW + SECOND, Some(false), no_query),
+            (Some(false), None)
+        );
+        assert_eq!(
+            trim.step(t + PRESSURE_WINDOW * 2, None, no_query),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn ordinary_idle_trims_once_then_sleeps_until_activation() {
+        let t = Instant::now();
+        let mut trim = MemoryTrim::default();
+        let no_query = || panic!("unexpected memory query");
+        assert_eq!(
+            trim.step(t, Some(true), || false),
+            (Some(true), Some(TRIM_WINDOW))
+        );
+        for elapsed in 1..TRIM_WINDOW.as_secs() {
+            let delta = SECOND * elapsed as u32;
+            assert_eq!(
+                trim.step(t + delta, None, no_query),
+                (None, Some(TRIM_WINDOW - delta))
+            );
+        }
         assert_eq!(
             trim.step(t + TRIM_WINDOW, None, no_query),
             (Some(false), None)
         );
-        assert_eq!(trim.step(t + TRIM_WINDOW, None, no_query), (None, None));
-        trim.step(t + TRIM_WINDOW, Some(true), || true);
+        assert_eq!(trim.step(t + GRACE * 100, None, no_query), (None, None));
         assert_eq!(
-            trim.step(t + TRIM_WINDOW + SECOND, Some(false), no_query),
-            (Some(false), None)
+            trim.step(t + GRACE * 101, Some(false), no_query),
+            (None, None)
         );
-        assert_eq!(trim.step(t + TRIM_WINDOW * 2, None, no_query), (None, None));
     }
 
     #[test]
-    fn ordinary_idle_does_not_evict_pages_or_schedule_any_memory_poll() {
+    fn early_restore_cancels_the_deadline_even_across_a_second_idle_period() {
         let t = Instant::now();
         let mut trim = MemoryTrim::default();
-        assert_eq!(trim.step(t, Some(true), || false), (None, None));
-        for seconds in 1..=120 {
-            assert_eq!(
-                trim.step(t + SECOND * seconds, None, || panic!()),
-                (None, None)
-            );
-        }
+        let no_query = || panic!("unexpected memory query");
+        trim.step(t, Some(true), || false);
         assert_eq!(
-            trim.step(t + SECOND * 121, Some(false), || panic!()),
-            (None, None)
+            trim.step(t + SECOND, Some(false), no_query),
+            (Some(false), None)
+        );
+        assert_eq!(trim.step(t + TRIM_WINDOW, None, no_query), (None, None));
+        let later = t + TRIM_WINDOW + GRACE;
+        assert_eq!(
+            trim.step(later, Some(true), || true),
+            (Some(true), Some(PRESSURE_WINDOW))
+        );
+        assert_eq!(
+            trim.step(later + PRESSURE_WINDOW + SECOND, None, no_query),
+            (Some(false), None)
         );
     }
 

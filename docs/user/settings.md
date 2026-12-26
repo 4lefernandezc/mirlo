@@ -23,10 +23,11 @@ search for interface changes and clears temporary lyrics data. Music keeps
 playing in the tray. Showing the window, starting playback or switching
 off the option restores normal activity. The preference survives restarts.
 
-On Windows, Mirlo also stops drawing the idle player. If Windows reports
-low memory at that point, Mirlo asks supported versions of WebView2 to
-reduce memory use for up to 50 seconds. When memory is available, keeping
-more data in RAM can reduce CPU use in the tray. See the
+On Windows, Mirlo also stops drawing the idle player and asks WebView2
+to free memory for up to 15 seconds. If Windows reports low memory when
+the player becomes idle, the request can last up to 50 seconds. CPU use
+may rise briefly while WebView2 frees memory. The request ends early if
+you show the player or resume playback. See the
 [Windows measurements](../../app/README.md#windows-idle-measurements).
 
 In **Playback → When Mirlo opens**, restore the previous state (default),

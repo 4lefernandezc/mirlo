@@ -23,8 +23,9 @@ Implemented changes by version. `[Unreleased]` is not included in published down
   Settings stops checking the countdown while hidden or when the timer is off.
 - On Windows, Mirlo stops rendering the WebView2 surface while idle and
   ignores focus transfers to a hidden parent. Playback keeps its surface.
-  Mirlo requests a lower WebView2 memory target for up to 50 seconds only
-  when Windows reports low available memory on entering idle.
+  Mirlo requests a lower WebView2 memory target once per idle period for
+  up to 15 seconds, extended to 50 when Windows reports low memory.
+  Returning to the player or resuming playback ends the request early.
 - Playback updates reuse the incoming report. Mirlo copies the resume
   snapshot for periodic saves only when a write is due.
 - The renderer shares media event listeners, defers offscreen thumbnails

@@ -161,6 +161,9 @@ and leave it when the benchmark restores the same window via a second launch.
   also sample after 120 seconds in the tray.
 - CPU values are percentages of one logical core during seconds 15–25
   visible and 40–55 hidden. Extended runs add seconds 90–120 hidden.
+  `Hidden40To120CpuPercent` weights the 40–55, 55–90 and 90–120 second
+  intervals by duration. Extended runs also check that WebView2 returns
+  to its normal memory target before restore on supported runtimes.
   Only processes present at both ends of an interval count toward CPU.
   Browser version, page content and system load affect the results.
 
@@ -177,6 +180,29 @@ if a measured root process ID is reused.
 
 ### Windows idle measurements
 
+In ordinary idle, Mirlo requests a lower WebView2 memory target for 15
+seconds after the 30-second grace period. When Windows signals low memory
+on idle entry the request can last up to 50 seconds. These times limit the
+request. WebView2 determines which memory to release and when to reuse it.
+
+The following Windows debug runs used `-Extended`, the same renderer,
+fresh signed-out profiles and the official home page with playback stopped.
+Memory is the private working set of the whole process tree. CPU is a
+percentage of one logical core. Times start when the window goes to the tray.
+
+| Policy | MiB at 55 s | MiB at 90 s | MiB at 120 s | CPU 40–120 s | CPU 90–120 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pressure only (`22a0fc6`) | 291.3 | 291.4 | 290.0 | 1.31% | 0.47% |
+| 15 seconds, run 1 | 167.6 | 183.0 | 181.4 | 1.17% | 0.31% |
+| 15 seconds, run 2 | 161.4 | 175.3 | 220.3 | 1.78% | 1.67% |
+
+Both runs released memory and restored the normal target before the
+window returned. CPU costs varied, including a peak in the first sample.
+These observations do not establish a CPU improvement or a fixed RAM limit.
+The low-memory branch is covered by simulated pressure in the Rust tests.
+
+#### Earlier measurements with pressure-only trimming
+
 The comparisons used Windows debug builds and a new signed-out profile
 for each run. Both builds loaded the official home page. The idle comparison
 used `-Extended`. The playback comparison used `-Playback` and matching
@@ -184,7 +210,7 @@ renderer sources. The second playback pair added `-Extended -Breakdown`
 and reversed the run order. Memory is the private working set of the whole
 process tree. CPU percentages refer to one logical core.
 
-| Scenario | `222d14b` MiB | Current MiB | `222d14b` CPU | Current CPU |
+| Scenario | `222d14b` MiB | `22a0fc6` MiB | `222d14b` CPU | `22a0fc6` CPU |
 | --- | ---: | ---: | ---: | ---: |
 | Stopped, visible at 25 s | 387.5 | 398.8 | 0.78% | 1.87% |
 | Stopped, tray at 55 s | 175.5 | 285.2 | 0.73% | 5.21% |
@@ -195,7 +221,7 @@ process tree. CPU percentages refer to one logical core.
 | Extended PCM, tray at 55 s | 291.7 | 288.1 | 7.50% | 2.92% |
 | Extended PCM, tray at 120 s | 292.2 | 290.1 | 3.02% | 2.66% |
 
-The current policy kept more memory resident with playback stopped. CPU
+The pressure-only policy kept more memory resident with playback stopped. CPU
 was lower at two minutes in the tray and higher in the earlier interval.
 In a separate `-Extended -Breakdown` run, WebView2 accounted for the 3.75%
 CPU at 55 seconds with no low-memory request. At 120 seconds the total

@@ -104,11 +104,12 @@ media. Resuming playback or restoring the window reactivates rendering.
 A focus transfer to the hidden parent window does not count as a restore.
 
 On entering idle the worker checks the [Windows low-memory signal](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-querymemoryresourcenotification)
-once. Only a positive result requests a low [WebView2 memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19).
-The worker restores the normal target after 50 seconds or when activity
-resumes, whichever comes first. A negative or failed check leaves the normal
-target in place without scheduling another check. The renderer can stay
-idle beyond that interval. Linux and older Windows runtimes still use the
+once. It requests a low [WebView2 memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19).
+The request lasts up to 15 seconds, or 50 seconds if Windows reported
+low memory. A failed check uses the shorter interval. The worker restores
+the normal target on expiry or earlier activation. Timer updates cannot
+extend the request. The renderer stays idle after expiry without polling
+memory or repeating the request. Linux and older Windows runtimes still use the
 renderer changes. Mirlo never suspends the official player. The service
 can continue running scripts and using the network in the background.
 

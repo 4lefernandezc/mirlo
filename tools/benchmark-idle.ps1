@@ -148,6 +148,7 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
         if ($controller -and $controller.Line -notlike '*visible=false*') {
             throw 'The hidden WebView returned to visible before the window was shown.'
         }
+        $resetBeforeRestore = [bool](Select-String -LiteralPath $log -SimpleMatch 'background: low memory target=false' -Quiet)
         $second = Start-Process @launch
         if (!$second.WaitForExit(5000)) {throw 'Single instance restore failed.'}
         Start-Sleep -Seconds 2
@@ -161,6 +162,17 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
         if (Select-String -LiteralPath $log -SimpleMatch 'background: controller visibility unavailable' -Quiet) {
             throw 'The WebView controller could not apply the visibility change.'
         }
+        $targets = @(Select-String -LiteralPath $log -SimpleMatch 'background: low memory target=')
+        $unavailable = Select-String -LiteralPath $log -SimpleMatch 'memory target unavailable' -Quiet
+        if ($Build -eq 'Current' -and !$unavailable -and !$Playback -and !$DisableSavings) {
+            if ($targets.Count -ne 2 -or $targets[0].Line -notlike '*target=true*' -or
+                $targets[1].Line -notlike '*target=false*') {
+                throw 'Expected exactly one temporary low memory request and one reset.'
+            }
+            if ($Extended -and !$resetBeforeRestore) {
+                throw 'The memory target stayed low until the window returned.'
+            }
+        }
         if ($Breakdown) {
             foreach ($sample in $visible[-1],$hidden[1],$hidden[3]) {
                 if (!$sample) {continue}
@@ -169,7 +181,7 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
                 Write-Host ($sample.Processes | Format-Table -AutoSize | Out-String)
             }
         }
-        if (Select-String -LiteralPath $log -SimpleMatch 'memory target unavailable' -Quiet) {
+        if ($unavailable) {
             Write-Warning 'WebView2 memory target unavailable. Only renderer optimizations are active.'
         }
         $metrics = [ordered]@{
@@ -187,6 +199,16 @@ function Invoke-MirloIdleRun([string]$Build, [int]$Round) {
             LowMemoryTargetRequested = $lowTarget
         }
         if ($Extended) {
+            # Weight the three contiguous CPU intervals by their duration.
+            if ($null -notin $hidden[1..3].CpuPercentOfOneCore) {
+                $metrics['Hidden40To120CpuPercent'] = [Math]::Round((
+                    15 * $hidden[1].CpuPercentOfOneCore +
+                    35 * $hidden[2].CpuPercentOfOneCore +
+                    30 * $hidden[3].CpuPercentOfOneCore
+                ) / 80, 2)
+            }
+            $metrics['Hidden55To90CpuPercent'] = $hidden[2].CpuPercentOfOneCore
+            $metrics['Hidden90MiB'] = $hidden[2].PrivateMB
             $metrics['Hidden120MiB'] = $hidden[-1].PrivateMB
             $metrics['Hidden120CpuPercent'] = $hidden[-1].CpuPercentOfOneCore
         }

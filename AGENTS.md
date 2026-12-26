@@ -15,8 +15,9 @@ Unreleased changes on the stable codebase
   sessions and 15/30/60-minute timers. Full Settings remains a local WebView.
 - `background.rs` tracks playback and window state. After 30 seconds hidden
   or minimized without playback, it pauses renderer discovery and lyrics
-  requests. Check Windows memory pressure once on idle entry. Only a low
-  memory signal requests a lower WebView2 target, for at most 50 seconds.
+  requests. On Windows, request a lower WebView2 target once per idle
+  period for up to 15 seconds, or 50 if Windows signals low memory at entry.
+  Reset the target without restarting discovery or scheduling more checks.
   Playback, showing the window and disabling savings restore normal operation.
   Only hide the WebView2 controller after this grace period. Hiding it while
   playing can pause media. A focus event from a hidden child is not a restore.

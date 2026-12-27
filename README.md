@@ -7,10 +7,11 @@ WebView2 on Windows and WebKitGTK on Linux. The application has no Node.js
 runtime. Windows uses the installed WebView2 runtime; the Linux AppImage
 includes WebKitGTK and its multimedia dependencies.
 
-**Version 0.1.14 (Windows and Linux).** Adds tray playback controls, recovery without
-extensions, discreet sessions, local diagnostics, recordable shortcuts,
-adjustable lyrics and a five-band equalizer with profiles. See the
-[changelog](CHANGELOG.md). Linux users on 0.1.13 need to update manually
+**Version 0.1.15 (Windows and Linux).** Adds optional login launch, expanded
+tray controls, local and global shortcuts, smart pause, session recovery and
+A-B loops. Choose lyrics, open local LRC or TXT files and preview visual themes.
+Background savings reduce activity while the player is hidden and paused.
+See the [changelog](CHANGELOG.md). Linux users on 0.1.13 need to update manually
 to get the GTK update prompt.
 
 ## Install
@@ -51,7 +52,7 @@ Full instructions, checksums, dependencies and removal:
 - Signed updates installed only after confirmation.
 
 Settings supports Spanish and English, categories, search, enabled-only
-filtering, per-field saves and shortcut conflict checks. In 0.1.14 the
+filtering, per-field saves and shortcut conflict checks. The
 session-only sleep timer accepts 1–1,440 minutes or the end of the current
 track, with an optional fade.
 

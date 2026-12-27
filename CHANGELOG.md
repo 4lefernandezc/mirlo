@@ -4,6 +4,8 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-26
+
 ### Added
 
 - Visual theme editor with a live Settings preview, light and dark palettes,

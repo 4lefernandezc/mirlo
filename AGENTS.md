@@ -7,9 +7,9 @@ Windows uses WebView2; Linux uses WebKitGTK. Twenty renderer extensions add
 appearance, playback and audio controls. See [architecture](docs/architecture.md)
 and [user documentation](docs/user/settings.md).
 
-Current version: **0.1.14** (Windows and Linux).
+Current version: **0.1.15** (Windows and Linux).
 
-Unreleased changes on the stable codebase
+Version 0.1.15 additions and performance changes:
 
 - The visual editor in `app/ui/theme-editor.js` previews typed theme
   fields locally. JSON exchange excludes CSS and cleanup switches.

@@ -104,6 +104,30 @@ controls, entering a discreet session or disabling resume. Early cancellation
 also disarms later retries. The startup policy can force the saved track to
 open paused while preserving its position.
 
+## Command palette
+
+The tray and player accelerator open the Settings window at `#commands`
+or focus its existing document. This keeps the command index, shortcut
+assignments and local music data in the trusted window. The player uses
+a local native accelerator for Ctrl+K unless a previous active binding
+already uses that combination. Explicit assignments use the normal scope
+and collision checks.
+
+The palette creates its dialog on first use. It indexes the rendered
+Settings rows and reuses shortcut labels, the native sleep timer and
+existing desktop actions. Nonempty input coalesces for 90 ms. The local
+`manage_library` quick view returns up to ten distinct references and five
+collection names. Blank searches show up to four saved items. History
+matches require text and a non-discreet session. A new query, media event,
+mode change or dismissal invalidates outstanding results. Current-track
+marks recheck identity at commit time.
+
+Only Settings can invoke `palette_action`. It accepts a fixed set of
+desktop actions, dismissal and explicit catalog search. The shell builds
+the official search URL with one encoded query parameter of up to 200
+characters. Both catalog searches and validated saved links cancel
+pending session restoration before navigation.
+
 ## Local music library
 
 The tray opens the same embedded Settings page at `#library`. Its

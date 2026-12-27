@@ -425,8 +425,77 @@ impl Catalog {
     }
 }
 
+// Keep quick search separate from the paginated library. It needs no
+// play counts, timestamps or collection memberships for each result.
+fn search_key(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' | 'ü' => 'u',
+            'ñ' => 'n',
+            _ => c,
+        })
+        .collect()
+}
+
 impl Catalog {
+    fn quick(&self, search: &str, current: Option<&Item>, discreet: bool) -> Value {
+        let key = search_key(search);
+        let words: Vec<_> = key.split_whitespace().collect();
+        let matches = |value: &str| {
+            let normalized = search_key(value);
+            words.iter().all(|word| normalized.contains(word))
+        };
+        let mut entries = Vec::new();
+        let mut seen = BTreeSet::new();
+        let limit = if words.is_empty() { 4 } else { 10 };
+        let recent = self
+            .history
+            .iter()
+            .rev()
+            .take(if discreet || words.is_empty() {
+                0
+            } else {
+                MAX_HISTORY
+            });
+        for (item, history) in self
+            .saved
+            .iter()
+            .rev()
+            .map(|s| (&s.item, false))
+            .chain(recent.map(|h| (&h.item, true)))
+        {
+            if !seen.contains(&item.link)
+                && (words.is_empty() || matches(&format!("{} {}", item.title, item.artist)))
+            {
+                seen.insert(&item.link);
+                entries.push(json!({"item":item,"history":history}));
+                if entries.len() == limit {
+                    break;
+                }
+            }
+        }
+        let collections: Vec<_> = self
+            .collections
+            .iter()
+            .filter(|name| matches(name))
+            .take(5)
+            .collect();
+        let playing=current.filter(|_|!discreet).map(|item|{
+            let marks=self.saved.iter().find(|s|s.item.link==item.link);
+            json!({"item":item,"favorite":marks.is_some_and(|s|s.favorite),"later":marks.is_some_and(|s|s.later)})
+        });
+        json!({"entries":entries,"collections":collections,"current":playing})
+    }
+
     fn view(&self, query: Query, current: Option<&Item>, discreet: bool) -> Value {
+        if query.view == "quick" {
+            return self.quick(&query.search, current, discreet);
+        }
         let mut counts = HashMap::new();
         for h in &self.history {
             *counts.entry(&h.item.link).or_insert(0) += 1;
@@ -700,6 +769,15 @@ impl Library {
         discreet: bool,
     ) -> Result<Value, &'static str> {
         let data = self.data.as_mut().ok_or(READ)?;
+        if query.view == "quick" {
+            if let Request::Mark { link, .. } = &request {
+                // A palette mark always targets the track shown when it opened.
+                // Existing saved rows must not bypass that identity check.
+                if discreet || !current.is_some_and(|item| item.link == *link) {
+                    return Err(MISSING);
+                }
+            }
+        }
         let now = now_ms();
         if !matches!(request, Request::List) {
             let mut next = data.clone();
@@ -819,6 +897,91 @@ mod tests {
             event[field] = value;
             assert!(Item::current(&event).is_none());
         }
+    }
+
+    #[test]
+    fn quick_search_matches_multiple_words_deduplicates_and_respects_discreet_mode() {
+        let mut data = Catalog::default();
+        let mut item = Item::current(&song(A, 1)).unwrap();
+        item.title = "Canción".into();
+        item.artist = "Peña".into();
+        let entry = data.add(item.clone()).unwrap();
+        entry.favorite = true;
+        data.collections.insert("Canción de Peña".into());
+        let other = Item {
+            link: Item::current(&song(B, 1)).unwrap().link,
+            ..item.clone()
+        };
+        for (index, track) in [item.clone(), other.clone(), other].into_iter().enumerate() {
+            data.history.push(Listen {
+                id: index as u64 + 1,
+                item: track,
+                started: 10,
+                milliseconds: 42,
+                outcome: Outcome::Partial,
+            });
+        }
+        let view = |s: &str, discreet| {
+            data.view(
+                Query {
+                    view: "quick".into(),
+                    search: s.into(),
+                    ..Default::default()
+                },
+                Some(&item),
+                discreet,
+            )
+        };
+        let result = view("pena CANCION", false);
+        assert_eq!(result["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(result["entries"][0]["history"], false);
+        assert_eq!(result["entries"][1]["history"], true);
+        assert!(result["entries"][1].get("started").is_none());
+        assert_eq!(result["current"]["favorite"], true);
+        assert_eq!(result["collections"].as_array().unwrap().len(), 1);
+        assert_eq!(view("", false)["entries"].as_array().unwrap().len(), 1);
+        let private = view("canción", true);
+        assert!(private["current"].is_null());
+        assert_eq!(private["entries"].as_array().unwrap().len(), 1);
+        assert!(view("unknown", false)["entries"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn palette_marks_recheck_the_track_and_discreet_mode_before_writing() {
+        let path = fixture("palette");
+        let mut lib = Library::open(path.clone());
+        let first = Item::current(&song(A, 1)).unwrap();
+        let second = Item::current(&song(B, 1)).unwrap();
+        lib.data.as_mut().unwrap().add(first.clone()).unwrap();
+        let mut mark = |current: Option<&Item>, discreet| {
+            lib.manage(
+                Request::Mark {
+                    link: first.link.clone(),
+                    mark: "favorite".into(),
+                    enabled: true,
+                    listen: None,
+                },
+                Query {
+                    view: "quick".into(),
+                    ..Default::default()
+                },
+                current,
+                discreet,
+            )
+        };
+        assert_eq!(mark(Some(&second), false), Err(MISSING));
+        assert_eq!(mark(None, false), Err(MISSING));
+        assert_eq!(mark(Some(&first), true), Err(MISSING));
+        assert!(!path.exists());
+        assert_eq!(
+            mark(Some(&first), false).unwrap()["current"]["favorite"],
+            true
+        );
+        assert!(Catalog::read(&path).unwrap().saved[0].favorite);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

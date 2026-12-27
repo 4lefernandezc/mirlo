@@ -43,7 +43,7 @@ test('runtime and timer controls stay local to the Settings window', () => {
   const player = permissions('main');
   const settings = permissions('settings');
   assert.deepEqual(player, ['allow-get-player-config','allow-set-plugin-config','allow-lyrics-timing','allow-report-player-state','allow-open-settings']);
-  for (const cmd of ['get-config', 'manage-settings', 'manage-storage', 'manage-library', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
+  for (const cmd of ['get-config', 'manage-settings', 'manage-storage', 'manage-library', 'palette-action', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
     assert.ok(settings.includes(`allow-${cmd}`));
     assert.ok(!player.includes(`allow-${cmd}`));
   }
@@ -66,6 +66,9 @@ class Element {
   setAttribute(key, value) { this[key] = value; }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   focus() { this.focused = true; }
+  showModal() { this.open=true; }
+  close() { this.open=false; }
+  scrollIntoView() { this.scrolled=true; }
   select() { this.selected = true; }
   querySelector(selector) {
     const path = selector.match(/data-path="([^"]+)"/)?.[1];
@@ -88,7 +91,7 @@ const descendants = (root) => [root, ...root.children.flatMap(descendants)];
 async function load(language = 'es', runtime = { windows: true, restartPending: false }) {
   const root = new Element('html');
   const ids = {};
-  for (const id of ['reload', 'restart', 'notice', 'status', 'search', 'category', 'enabled-only', 'groups', 'empty', 'music', 'library-switch', 'settings-title', 'settings-subtitle']) {
+  for (const id of ['reload', 'restart', 'notice', 'status', 'search', 'category', 'enabled-only', 'groups', 'empty', 'commands', 'music', 'library-switch', 'settings-title', 'settings-subtitle']) {
     ids[id] = root.appendChild(new Element('div'));
     ids[id].id = id;
   }
@@ -121,6 +124,10 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
       return copy(backend.config);
     }
     if (cmd === 'restore_session') {backend.recovered=true;return;}
+    if (cmd === 'palette_action') {
+      if (backend.commandError) throw Error();
+      return;
+    }
     if (cmd === 'open_music_link') {
       if (backend.linkError) throw Error();
       backend.opened = args.link;
@@ -170,7 +177,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
     querySelectorAll: () => [],
   };
   const intervals = [];
-  const context = vm.createContext({ window, document, console, setInterval: (fn) => intervals.push(fn),
+  const context = vm.createContext({ window, document, console, setTimeout, clearTimeout, setInterval: (fn) => intervals.push(fn),
     clearInterval: id => { intervals[id - 1] = null; } });
   vm.runInContext(ui('settings-i18n.js'), context);
   vm.runInContext(ui('settings-controls.js'), context);
@@ -178,6 +185,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
   vm.runInContext(ui('theme-editor.js'), context);
   vm.runInContext(ui('settings-manager.js'), context);
   vm.runInContext(ui('music-library.js'), context);
+  vm.runInContext(ui('command-palette.js'), context);
   vm.runInContext(ui('settings.js'), context);
   await flush();
   const plugin = (id) => descendants(root).find((node) => node.dataset.plugin === id);
@@ -338,7 +346,7 @@ test('restart outranks reload and immediate saves until the binding change is re
 });
 
 test('search ignores accents, categories and enabled-only filters compose, and empty state is visible', async () => {
-  const { ids, plugin } = await load();
+  const { ids, plugin, document } = await load();
   ids.search.value = 'ecualizador';
   await ids.search.fire('input');
   assert.equal(plugin('equalizer').hidden, false);
@@ -346,6 +354,10 @@ test('search ignores accents, categories and enabled-only filters compose, and e
   ids['enabled-only'].checked = true;
   await ids['enabled-only'].fire('change');
   assert.equal(plugin('equalizer').hidden, true);
+  // The player-only palette now enables the shortcuts card, which mentions EQ.
+  assert.equal(document.getElementById('media-shortcuts').hidden,false);
+  ids.search.value='preamplif';
+  await ids.search.fire('input');
   assert.equal(ids.empty.hidden, false);
   ids.search.value = 'navegacion';
   ids['enabled-only'].checked = false;
@@ -997,4 +1009,193 @@ test('a delayed library query cannot replace newer results',async()=>{
   resolve({...sampleLibrary(),discreet:true});
   await old;
   assert.ok(!el('music').textContent.includes('Discreet session.'));
+});
+
+
+async function paletteFixture(language='en',runtime) {
+  const env=await load(language,runtime);
+  const {document,backend,window}=env;
+  const get=id=>document.getElementById(id);
+  const fixture=sampleLibrary();
+  fixture.entries=[{item:fixture.current.item,history:false}];
+  backend.manage=(cmd,{request,query})=>{
+    assert.equal(cmd,'manage_library');
+    assert.equal(query.view,'quick');
+    if (request.action==='mark') fixture.current[request.mark]=request.enabled;
+    return {...copy(fixture),
+      entries:fixture.entries.filter(row=>row.item.title.toLowerCase().includes((query.search||'').toLowerCase())),
+      collections:fixture.collections.filter(s=>s.toLowerCase().includes((query.search||'').toLowerCase()))};
+  };
+  const option=id=>descendants(get('command-results')).find(e=>e.dataset.command===id);
+  const key=name=>get('command-query').fire('keydown',{key:name});
+  const search=async text=>{
+    get('command-query').value=text;
+    await window.mirloRoute('#commands');
+  };
+  const open=()=>document.onkeydown({ctrlKey:true,key:'k',preventDefault(){}});
+  return {...env,get,open,option,key,search,fixture};
+}
+
+test('command palette loads on demand, skips captured keys, wraps selection and dispatches exactly once',async()=>{
+  const {document,backend,get,open,key,option}=await paletteFixture();
+  assert.equal(get('shortcut-palette').value,'Ctrl+K');
+  assert.equal(get('scope-palette').value,'local');
+  assert.equal(get('command-dialog'),undefined);
+  for (const skip of [{defaultPrevented:true},{repeat:true},{altKey:true},{shiftKey:true},{isComposing:true}]) {
+    await document.onkeydown({ctrlKey:true,key:'k',preventDefault(){},...skip});
+    assert.equal(get('command-dialog'),undefined);
+  }
+  await open();
+  const input=get('command-query');
+  assert.equal(input.focused,true);
+  assert.equal(get('command-dialog').open,true);
+  assert.equal(option('play_pause')['aria-selected'],'true');
+  await key('ArrowUp');
+  assert.notEqual(input['aria-activedescendant'],option('play_pause').id);
+  await key('ArrowDown');
+  assert.equal(input['aria-activedescendant'],option('play_pause').id);
+  await key('ArrowDown');
+  await input.fire('keydown',{key:'Enter',repeat:true});
+  assert.equal(get('command-dialog').open,true);
+  await key('Enter');
+  assert.equal(get('command-dialog').open,false);
+  assert.deepEqual(backend.calls.filter(c=>c.cmd==='palette_action').map(c=>c.args),[{action:'next'}]);
+  await get('commands').fire('click');
+  await get('command-dialog').fire('cancel');
+  assert.equal(get('command-dialog').open,false);
+  assert.equal(get('command-results').textContent,'');
+  assert.equal(input.value,'');
+});
+
+test('Spanish palette opens filtered settings, previews music locally and reserves catalog navigation for explicit selection',async()=>{
+  const {backend,get,open,search,option,plugin}=await paletteFixture('es');
+  await open();
+  assert.ok(option('repeat').textContent.includes('repetición'));
+  get('category').value='General';
+  get('enabled-only').checked=true;
+  get('search').value='other';
+  await search('ecualizador');
+  const eq=descendants(get('command-results')).find(e=>e.role==='option' && e.textContent.startsWith('Ecualizador'));
+  assert.ok(eq);
+  await eq.fire('click');
+  assert.ok(plugin('equalizer').scrolled);
+  assert.equal(get('enabled-only').checked,false);
+  assert.equal(get('search').value,'');
+  assert.equal(get('category').value,'Sound');
+  await open();
+  await search('safe');
+  const item=option('link-https://music.youtube.com/watch?v=abcdefghijk');
+  assert.match(item.textContent,/<b>title<\/b>/);
+  await item.fire('click');
+  assert.equal(backend.opened,'https://music.youtube.com/watch?v=abcdefghijk');
+  await open();
+  const query='Flor & canción?#';
+  await search(query);
+  assert.equal(backend.calls.filter(c=>c.cmd==='palette_action').length,0);
+  assert.match(option('catalog').textContent,/Buscar en YouTube Music/);
+  await option('catalog').fire('click');
+  assert.deepEqual(backend.calls.at(-1),{cmd:'palette_action',args:{action:'search',query}});
+});
+
+test('palette favorites never send a rating, collection navigation resets previous filters and timers use native presets',async()=>{
+  const {backend,get,open,search,option,fixture}=await paletteFixture();
+  await open();
+  await option('favorite').fire('click');
+  assert.deepEqual(backend.calls.at(-1).args.request,{action:'mark',mark:'favorite',enabled:true,link:fixture.current.item.link});
+  assert.ok(!backend.calls.some(c=>c.cmd==='palette_action'));
+  await open();
+  assert.ok(!option('favorite'));
+  await option('timer-30').fire('click');
+  assert.equal(backend.calls.at(-1).cmd,'set_sleep_timer');
+  assert.equal(backend.calls.at(-1).args.preset,'30');
+  await open();
+  await option('timer-off').fire('click');
+  assert.equal(backend.calls.at(-1).args.preset,'off');
+  const quick=backend.manage;
+  backend.manage=(cmd,args)=>args.query.view==='quick'?quick(cmd,args):sampleLibrary();
+  await open();
+  await search('Travel');
+  await option('view-collection:Travel').fire('click');
+  assert.equal(get('music').hidden,false);
+  assert.equal(get('music-collections').value,'collection:Travel');
+  assert.equal(get('music-search').value,'');
+});
+
+test('recovery and discreet changes hide unavailable commands and a late reply cannot resurrect them',async()=>{
+  const {get,backend,window,open,option,fixture}=await paletteFixture('en',{windows:true,safeMode:true});
+  await open();
+  assert.ok(!option('lyrics'));
+  assert.ok(option('favorite'));
+  const normal=backend.manage;
+  let resolve;
+  backend.manage=()=>new Promise(r=>{resolve=r;});
+  const old=window['onmirlo:track']();
+  backend.manage=normal;
+  const previous=copy(fixture);
+  fixture.current=null;
+  await window['onmirlo:quick-settings']();
+  resolve(previous);
+  await old;
+  assert.ok(!option('favorite'));
+  backend.manage=()=>{throw Error();};
+  await window['onmirlo:track']();
+  assert.match(get('command-dialog').textContent,/Local music unavailable/);
+  backend.commandError=true;
+  await option('play_pause').fire('click');
+  assert.equal(get('command-dialog').open,true);
+  assert.match(get('command-dialog').textContent,/Could not run/);
+  backend.commandError=false;
+  await option('play_pause').fire('click');
+  assert.equal(get('command-dialog').open,false);
+});
+
+test('typing coalesces local lookups and closing cancels pending input without a catalog request',async()=>{
+  const {get,backend,open,option}=await paletteFixture();
+  await open();
+  const input=get('command-query');
+  for (const text of ['s','sa','saf','safe']) {
+    input.value=text;
+    await input.fire('input');
+  }
+  assert.equal(option('catalog'),undefined);
+  await new Promise(resolve=>setTimeout(resolve,130));
+  assert.ok(option('catalog'));
+  input.value='do not send';
+  await input.fire('input');
+  await get('command-close').fire('click');
+  await new Promise(resolve=>setTimeout(resolve,120));
+  assert.deepEqual(backend.calls.filter(c=>c.cmd==='manage_library').map(c=>c.args.query.search),['','safe']);
+  assert.ok(!backend.calls.some(c=>c.cmd==='palette_action'));
+});
+
+test('palette key and scope can be changed or disabled without affecting playback keys',async()=>{
+  const {get,backend}=await paletteFixture();
+  const input=get('shortcut-palette');
+  input.value='F6';
+  await input.fire('change');
+  const scope=get('scope-palette');
+  scope.value='global';
+  await scope.fire('change');
+  assert.deepEqual(backend.config.desktop_shortcuts,{palette:'F6'});
+  assert.deepEqual(backend.config.local_shortcuts,{palette:false});
+  input.value='';
+  await input.fire('change');
+  assert.equal(backend.config.desktop_shortcuts.palette,'');
+  assert.equal(backend.config.media_shortcuts,undefined);
+});
+
+
+test('theme and shortcut commands reveal the target without changing preferences or submitting text',async()=>{
+  const {get,open,search,plugin,backend}=await paletteFixture('es');
+  await open();
+  await search('cambiar tema');
+  const settings=()=>descendants(get('command-results')).filter(n=>n.dataset.command?.startsWith('setting-'));
+  await settings()[0].fire('click');
+  assert.ok(plugin('user-theme').scrolled);
+  assert.equal(get('category').value,'Appearance');
+  await open();
+  await search('paleta de comandos');
+  await settings()[0].fire('click');
+  assert.ok(get('media-shortcuts').scrolled);
+  assert.ok(!backend.calls.some(({cmd})=>['palette_action','patch_settings','open_music_link'].includes(cmd)));
 });

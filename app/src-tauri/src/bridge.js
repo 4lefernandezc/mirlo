@@ -382,6 +382,13 @@
       if (['markA','markB','clearAB'].includes(action)) return markLoop(action);
       const video = findVideo();
       const api = q('#movie_player');
+      if (action === 'repeat') {
+        if (!api?.classList?.contains('ad-showing')) {
+          noteUserIntent();
+          q('ytmusic-player-bar .repeat')?.click();
+        }
+        return;
+      }
       if (action === 'lyrics') {
         if (startedPlugins.has('synced-lyrics')) pluginRegistry.get('synced-lyrics')?.togglePanel();
         return;

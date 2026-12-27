@@ -1056,3 +1056,16 @@ test('media dispatch skips removed handlers and waits until the next event for n
   state.video.fire('durationchange');
   assert.deepEqual(calls,['first','last','last','added']);
 });
+
+
+test('repeat action uses the official control, skips ads and tolerates a missing button',()=>{
+  const {bridge,document,state}=load();
+  const original=document.querySelector.bind(document);
+  let clicks=0;
+  bridge.player.desktop('repeat');
+  document.querySelector=s=>s==='ytmusic-player-bar .repeat'?{click(){clicks++;}}:original(s);
+  bridge.player.desktop('repeat');
+  state.api.ad=true;
+  bridge.player.desktop('repeat');
+  assert.equal(clicks,1);
+});

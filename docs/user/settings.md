@@ -1,9 +1,35 @@
 # Settings and sleep timer
 
-My library, local history, settings profiles, backups and storage are [unreleased](../../CHANGELOG.md#unreleased).
+The command palette, My library, local history, settings profiles, backups and storage are [unreleased](../../CHANGELOG.md#unreleased).
 
 Open Settings with the sliders button in the player, from the tray menu or
 with `mirlo.exe --settings`.
+
+## Command palette and quick search
+
+Press **Ctrl+K** in the player or Settings. You can also choose
+**Command palette** in the tray or **Commands** in Settings or My library.
+Type part of a title, artist, collection, command or setting. Use the
+arrow keys and **Enter**, or click a result. **Escape** dismisses the
+palette. If it opened its own temporary Settings window, dismissing it or
+running a player command closes that window.
+
+- Control playback, cycle the official repeat button, open lyrics when
+  enabled or start a sleep timer. To change the theme or equalizer,
+  select its Settings result and adjust the controls there.
+- Choose **Add to local favorites** or **Listen later** to mark the
+  current track. Both actions leave your account's likes unchanged.
+- Choose a collection to open it in My library. Selecting a song, album,
+  playlist or artist opens its official link in the player.
+- Search includes retained listens only after you type. In a discreet
+  session, quick search excludes history and the current track. You can
+  still search saved items.
+- Select **Search YouTube Music** to send the displayed query to the
+  official catalog. Typing searches this device. Mirlo clears the input
+  when you dismiss the palette.
+
+See the [shortcut editor](#shortcut-editor) to change the player binding.
+Settings keeps Ctrl+K for its own palette and lets **Record** capture it.
 
 ## My library
 
@@ -248,13 +274,18 @@ one binding. Existing configurations retain the following defaults.
 | Play/pause | `Ctrl+Alt+Space` |
 | Next | `Ctrl+Alt+ArrowRight` |
 | Previous | `Ctrl+Alt+ArrowLeft` |
+| Command palette | `Ctrl+K` in the player, when free |
 
 Choose **Global** or **Player only** per action. The global media switch
 controls global assignments except volume. Volume keys require **Precise
 volume** and keep their existing values. Player-only shortcuts remain active
 when global shortcuts are off. Avoid assigning unmodified typing keys.
 
-New actions start unassigned. They include the Player tray actions,
+An existing active assignment of Ctrl+K takes priority over the palette's
+default binding. You can choose a different combination for the palette.
+Explicitly assigned keys use the usual conflict checks.
+
+Other actions start unassigned. They include the Player tray actions,
 showing or hiding Mirlo, opening Settings, discreet mode, extending the timer
 and liking the current song. Like uses the official player button when
 available and can change your account. It does not remove an existing like.

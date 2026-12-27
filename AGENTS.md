@@ -11,6 +11,16 @@ Current version: **0.1.15** (Windows and Linux).
 
 Unreleased changes on the stable codebase
 
+- The command palette uses the local Settings window at `#commands`.
+  Keep `palette_action` local, whitelist player operations and never
+  forward keystrokes or local results to the remote page. Send a search
+  to YouTube Music only on explicit selection. The native player-only
+  Ctrl+K default yields to existing bindings. Settings uses Ctrl+K
+  outside shortcut capture.
+- Quick library lookup runs on demand. Keep history out of blank searches
+  and discreet sessions. Recheck the current track before marking it and
+  keep local favorites independent of the official Like action.
+
 - My library is served from local Settings and the tray. Keep
   `manage_library` local. Store only canonical YouTube Music references,
   bounded metadata, collections and optional listens in `music-library.json`.
@@ -160,6 +170,7 @@ on restart. Current verification limits are listed in
 
 ```text
 app/ui/                      Embedded Settings and recovery pages
+app/ui/command-palette.js    Local commands, quick search and navigation
 app/src-tauri/src/lib.rs      Shell, commands, tray, windows and hotkeys
 app/src-tauri/src/bridge.js   Player bridge and extension host
 app/src-tauri/src/activity.rs    Lock, sleep and default output signals

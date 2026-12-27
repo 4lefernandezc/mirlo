@@ -31,6 +31,7 @@ try {
         version = 4
         language = 'en'
         hotkeys_enabled = $false
+        desktop_shortcuts = @{ palette = 'F9' }
         update_check = $false
         notifications = $false
         discord_rpc = $false
@@ -52,7 +53,27 @@ try {
             milliseconds=73000; outcome='skipped'
         })
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $musicPath -Encoding utf8
-    $process = Start-Process @launch -ArgumentList '--settings','--safe-mode'
+    if (!('MirloPaletteKeys' -as [type])) {
+        Add-Type -TypeDefinition 'using System;
+        using System.Runtime.InteropServices;
+        public class MirloPaletteKeys {
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr v,IntPtr l);
+        }'
+    }
+    $process = Start-Process @launch -ArgumentList '--safe-mode'
+    $log = Join-Path $dir.FullName 'logs/mirlo.log'
+    for ($i = 0; $i -lt 100; $i++) {
+        Start-Sleep -Milliseconds 150
+        $process.Refresh()
+        if ($process.HasExited) { throw 'Test instance exited before the palette shortcut.' }
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $log) -and
+            (Select-String -LiteralPath $log -SimpleMatch 'ready: profile=' -Quiet)) { break }
+    }
+    # Send F9 only to this disposable player. It must work with global keys disabled.
+    if ($process.MainWindowHandle -eq [IntPtr]::Zero -or
+        ![MirloPaletteKeys]::PostMessage($process.MainWindowHandle,256,120,1)) {
+        throw 'Could not dispatch the player palette shortcut.'
+    }
     @'
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -61,7 +82,7 @@ const base = 'http://127.0.0.1:' + process.argv[2];
 let target;
 for (let n=0; n<100 && !target; n++) {
   const pages = await fetch(base+'/json/list').then(r=>r.json()).catch(()=>[]);
-  target=pages.find(p=>p.url==='http://tauri.localhost/settings.html');
+  target=pages.find(p=>p.url==='http://tauri.localhost/settings.html#commands');
   if (!target) await sleep(150);
 }
 assert.ok(target, 'Local Settings did not open');
@@ -91,6 +112,26 @@ async function waitFor(condition) {
 await waitFor("document.getElementById('settings-library')");
 const el = id => "document.getElementById('"+id+"')";
 const click = id => check(el(id)+'.click()');
+await waitFor(el('command-dialog')+"?.open && document.activeElement==="+el('command-query'));
+assert.equal(await check(el('shortcut-palette')+'.value'),'F9');
+assert.equal(await check(el('scope-palette')+'.value'),'local');
+const searchFor = text => check(el('command-query')+'.value='+JSON.stringify(text)+';'+el('command-query')+".dispatchEvent(new Event('input'))");
+assert.equal(await check(el('command-results')+".textContent.includes('Show / hide lyrics')"),false);
+await searchFor('Fixture');
+await waitFor(el('command-results')+".textContent.includes('Fixture')");
+await searchFor('Open Settings');
+await check("document.querySelector('[data-command=settings]').click()");
+await waitFor('!'+el('command-dialog')+'.open');
+assert.equal(await check("location.hash"),'');
+const shortcut = () => check("document.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'k',cancelable:true}))");
+await shortcut();
+await waitFor(el('command-dialog')+'.open');
+await check("document.querySelector('[data-command=repeat]').click()");
+await waitFor('!'+el('command-dialog')+'.open');
+await shortcut();
+await waitFor(el('command-dialog')+'.open');
+await click('command-close');
+await waitFor('!'+el('command-dialog')+'.open');
 const done = "document.querySelector('#settings-library fieldset:enabled')";
 await check(el('settings-library')+'.open=true');
 await sleep(200);
@@ -105,6 +146,7 @@ await waitFor(el('settings-apply')+'.hidden===false');
 assert.match(await check(el('settings-preview')+'.textContent'),/Yes \u2192 No/);
 await click('settings-apply');
 await waitFor(el('tray_title')+'?.checked===false && '+el('status')+".textContent.includes('backup is available')");
+assert.equal(await check(el('command-dialog')+'?.open===true'),false);
 await check(el('settings-library')+'.open=true');
 await waitFor(el('settings-source')+'.options.length===3');
 await check(el('settings-source')+".value='2';"+el('settings-source')+".dispatchEvent(new Event('change'))");
@@ -152,6 +194,16 @@ await waitFor(el('music')+"?.textContent.includes('Local list')");
 assert.equal(await check(el('music')+'.hidden'),false);
 await click('library-switch');
 await waitFor(el('music')+'.hidden');
+await check("location.hash='commands';location.reload()");
+await sleep(300);
+await waitFor(el('command-dialog')+'?.open');
+await click('command-close');
+for (let i=0; i<60; i++) {
+  const pages=await fetch(base+'/json/list').then(r=>r.json());
+  if (!pages.some(p=>p.url.startsWith('http://tauri.localhost/settings.html'))) break;
+  if (i===59) throw Error('Temporary palette window stayed open');
+  await sleep(100);
+}
 socket.close();
 clearTimeout(timer);
 '@ | node --input-type=module - $port
@@ -168,7 +220,7 @@ clearTimeout(timer);
         throw 'Music library did not persist.'
     }
     if (($library | ConvertTo-Json -Depth 50) -match 'abcdefghijk') { throw 'History leaked into settings.' }
-    Write-Host 'WebView2 settings, backup, restore, cache, log cleanup, recovery, music library and history passed.'
+    Write-Host 'WebView2 palette shortcut, search, actions, settings, backup, restore, cache, log cleanup, recovery, music library and history passed.'
 } finally {
     if ($process) {
         if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }

@@ -27,6 +27,17 @@ pub fn link_from(args: &[String]) -> Option<String> {
     args.iter().skip(1).find_map(|arg| music_link(arg))
 }
 
+pub fn music_search(raw: &str) -> Option<tauri::Url> {
+    let text = raw.trim();
+    if text.is_empty() || text.chars().count() > 200 || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let mut url = tauri::Url::parse(crate::PLAYER_URL).ok()?;
+    url.set_path("/search");
+    url.query_pairs_mut().append_pair("q", text);
+    Some(url)
+}
+
 pub fn music_link(raw: &str) -> Option<String> {
     if raw.len() > 4096 || raw.chars().any(char::is_control) {
         return None;
@@ -161,6 +172,25 @@ pub fn register(enabled: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn catalog_search_uses_one_encoded_parameter_on_the_official_origin() {
+        let q = "canción & otras?list=private#x+/https://example.org";
+        let url = music_search(&format!(" {q} ")).unwrap();
+        assert_eq!(
+            url.origin().ascii_serialization(),
+            "https://music.youtube.com"
+        );
+        assert_eq!(url.path(), "/search");
+        assert_eq!(url.query_pairs().count(), 1);
+        let (name, value) = url.query_pairs().next().unwrap();
+        assert_eq!(name, "q");
+        assert_eq!(value, q);
+        assert!(url.fragment().is_none());
+        assert!(music_link(url.as_str()).is_none());
+        for bad in [" ", "a\nb", "\0", &"a".repeat(201)] {
+            assert!(music_search(bad).is_none());
+        }
+    }
     #[test]
     fn routes() {
         let base = crate::PLAYER_URL;

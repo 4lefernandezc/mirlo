@@ -40,6 +40,11 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'manage_library') {
       const item={title:'A'.repeat(180),artist:'B'.repeat(120),link:'https://music.youtube.com/watch?v=abcdefghijk',kind:'track'};
       const current={item,saved:true,later:false,favorite:true,collections:[]};
+      if (args.query.view==='quick') {
+        const text=args.query.search.toLowerCase();
+        return {current,entries:[{item,history:false}].filter(e=>e.item.title.toLowerCase().includes(text)),
+          collections:['C'.repeat(48)].filter(s=>s.toLowerCase().includes(text))};
+      }
       return {current,entries:[{...current,listen:{id:1,milliseconds:87000,started:1000,outcome:'skipped'},plays:3}],
         collections:['C'.repeat(48)],recording:true,history:1,days:30,total:1,page:0,pages:1};
     }
@@ -134,6 +139,36 @@ window.__TAURI_INTERNALS__ = {
   check(document.documentElement.scrollWidth <= innerWidth, 'history overflow');
   await window.mirloLibrary(false);
   check(!el('music').offsetWidth && slider.offsetWidth, 'return to settings');
+  const shortcut=()=>document.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'k',bubbles:true,cancelable:true}));
+  check(!el('command-dialog'), 'palette should be lazy');
+  shortcut();
+  await new Promise(resolve=>setTimeout(resolve,40));
+  const commands=el('command-dialog'), field=el('command-query');
+  check(commands.open && document.activeElement===field, 'command focus');
+  check(commands.getBoundingClientRect().bottom<=innerHeight && commands.scrollWidth<=commands.clientWidth, 'palette size');
+  check(field.getAttribute('aria-activedescendant')==='command-result-0','first result');
+  field.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'}));
+  check(field.getAttribute('aria-activedescendant')==='command-result-1','navigate commands');
+  field.value='ecualizador';
+  field.dispatchEvent(new Event('input'));
+  await new Promise(resolve=>setTimeout(resolve,150));
+  const equalizer=Array.from(el('command-results').querySelectorAll('[role=option]')).find(e=>e.textContent.startsWith('Ecualizador'));
+  check(equalizer && field.getBoundingClientRect().width>300,'palette search');
+  equalizer.click();
+  await new Promise(resolve=>setTimeout(resolve,40));
+  check(!commands.open && slider.offsetWidth && el('category').value==='Sound','jump to sound');
+  shortcut();
+  field.value='cambiar tema';
+  field.dispatchEvent(new Event('input'));
+  await new Promise(resolve=>setTimeout(resolve,130));
+  const chosen=el(field.getAttribute('aria-activedescendant')).textContent;
+  check(chosen.startsWith('Tema personalizado'),'selected theme result '+chosen);
+  field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',cancelable:true}));
+  await new Promise(resolve=>setTimeout(resolve,40));
+  check(!commands.open && el('category').value==='Appearance' && palette.offsetWidth,'theme command');
+  shortcut();
+  commands.dispatchEvent(new Event('cancel',{cancelable:true}));
+  check(!commands.open && !field.value,'clear dismissed commands');
   document.title = 'Passed Settings layout and interaction at ' + window.innerWidth + 'px';
 })().catch(err=>{document.title='Failed ' + err;});
 """

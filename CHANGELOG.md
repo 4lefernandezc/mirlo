@@ -6,6 +6,11 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ### Added
 
+- Open the command palette with Ctrl+K, the tray or the Commands button.
+  Search actions, settings, saved music, collections and recent listens.
+  Select the catalog result to search in the official YouTube Music player.
+- Switch repeat mode from the palette or Player tray menu, or assign a
+  shortcut. The player-only palette shortcut defaults to Ctrl+K when free.
 - Open My library from Settings or the tray. Save tracks, albums, artists
   and playlists, mark local favorites, save items for later and organize
   collections. Open saved links in the official YouTube Music player.

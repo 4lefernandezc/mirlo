@@ -27,13 +27,13 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
       ['system', 'System language'], ['es', 'Español'], ['en', 'English'],
     ], () => config().language || 'system', language => ({ language }), 'restart');
     language.appendChild(node('small', t('Restart Mirlo to apply')));
-    row(language, 'General', () => true);
+    row(language, 'General', () => true,false,undefined,'Mirlo language');
     const resume = select('resume-mode', 'When Mirlo opens', [
       ['off', 'Do not restore'], ['paused', 'Restore position in pause'], ['previous', 'Restore previous playback state'],
     ], () => config().resume_playback === false ? 'off' : config().resume_paused ? 'paused' : 'previous',
     mode => ({ resume_playback: mode !== 'off', resume_paused: mode === 'paused' }), 'now');
     resume.appendChild(node('small', t('Restores your last track and position when Mirlo starts.')));
-    row(resume, 'Playback', () => config().resume_playback !== false);
+    row(resume, 'Playback', () => config().resume_playback !== false,false,undefined,'When Mirlo opens');
     for (const [key, title, description] of [
       ['discreet', 'Discreet session', 'Pauses Discord, notifications, optional lookups and position saving until you quit. YouTube Music manages its own history.'],
       ['safeMode', 'Run without extensions', 'Reloads the player without extensions or custom CSS for this session. Your preferences are kept.'],
@@ -57,7 +57,7 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
           status(t('Could not change the session.'), true);
         } finally { input.disabled = false; }
       });
-      row(label, 'General', () => input.checked);
+      row(label, 'General', () => input.checked,false,undefined,title);
     }
   }
 

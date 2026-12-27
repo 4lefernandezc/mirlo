@@ -13,6 +13,7 @@ pub const ACTIONS: &[(&str, &str, &str)] = &[
     ("markB", "Set point B", "Marcar punto B"),
     ("clearAB", "Clear A-B loop", "Quitar bucle A-B"),
     ("mute", "Mute / unmute", "Silenciar / activar sonido"),
+    ("repeat", "Cycle repeat mode", "Cambiar modo de repetición"),
     ("back", "Back 10 seconds", "Retroceder 10 segundos"),
     ("forward", "Forward 10 seconds", "Avanzar 10 segundos"),
     ("copyLink", "Copy song link", "Copiar enlace de la canción"),
@@ -41,6 +42,7 @@ pub const ACTIONS: &[(&str, &str, &str)] = &[
     ),
     ("window", "Show / hide Mirlo", "Mostrar u ocultar Mirlo"),
     ("settings", "Open Settings", "Abrir ajustes"),
+    ("palette", "Command palette", "Paleta de comandos"),
 ];
 pub fn known(id: &str) -> bool {
     ACTIONS.iter().any(|a| a.0 == id)
@@ -50,7 +52,7 @@ pub fn menu(app: &tauri::App, es: bool) -> tauri::Result<Submenu<tauri::Wry>> {
     for &(id, en, sp) in ACTIONS {
         if matches!(
             id,
-            "extend" | "privacy" | "window" | "settings" | "favorite"
+            "extend" | "privacy" | "window" | "settings" | "favorite" | "palette"
         ) {
             continue;
         }
@@ -127,11 +129,37 @@ fn eq_patch(cfg: &Config, cycle: bool) -> Option<Value> {
     };
     Some(json!({"plugins":{"equalizer":options}}))
 }
+pub fn palette_player_action(id: &str) -> bool {
+    matches!(
+        id,
+        "play_pause"
+            | "previous"
+            | "next"
+            | "repeat"
+            | "back"
+            | "forward"
+            | "volumeUp"
+            | "volumeDown"
+            | "mute"
+            | "slower"
+            | "faster"
+            | "markA"
+            | "markB"
+            | "clearAB"
+            | "lyrics"
+            | "copyLink"
+            | "copyTitle"
+            | "album"
+            | "artist"
+    )
+}
+
 pub fn run(app: &AppHandle, id: &str) {
     let state = app.state::<AppState>();
     match id {
         "window" => crate::toggle_main_window(app),
         "settings" => crate::open_settings_detached(app),
+        "palette" => crate::open_settings_page(app, crate::SettingsPage::Commands),
         "privacy" => crate::quick_settings::handle(app, "quick-discreet"),
         "extend" => {
             if crate::set_sleep_timer(app.clone(), state, "extend".into(), None).is_ok() {
@@ -197,6 +225,26 @@ fn notify(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palette_dispatch_is_limited_to_reviewed_player_commands() {
+        for id in [
+            "play_pause",
+            "previous",
+            "next",
+            "repeat",
+            "lyrics",
+            "volumeDown",
+            "markA",
+        ] {
+            assert!(palette_player_action(id));
+        }
+        for id in [
+            "favorite", "palette", "restart", "privacy", "window", "eq", "alert(1)", "",
+        ] {
+            assert!(!palette_player_action(id));
+        }
+    }
     #[test]
     fn clipboard_only_uses_clean_metadata() {
         let mut v =

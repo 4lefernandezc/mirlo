@@ -24,7 +24,10 @@ fn table() -> &'static Mutex<Vec<Binding>> {
 
 type Assignment<'a> = (&'static str, &'a str, &'static str, bool);
 fn local(cfg: &Config, id: &str) -> bool {
-    cfg.local_shortcuts.get(id) == Some(&true)
+    cfg.local_shortcuts
+        .get(id)
+        .copied()
+        .unwrap_or(id == "palette")
 }
 fn configured(config: &Config) -> Vec<Assignment<'_>> {
     let mut result = Vec::new();
@@ -63,8 +66,29 @@ fn configured(config: &Config) -> Vec<Assignment<'_>> {
         };
         result.push((label, key, id, enabled));
     }
+    // Keep the proposed local default out of the way of earlier assignments.
+    // An explicitly assigned palette key goes through normal conflict checks.
+    if !config.desktop_shortcuts.contains_key("palette") {
+        let default: Shortcut = "Ctrl+K".parse().unwrap();
+        let taken = result.iter().any(|(_, key, _, enabled)| {
+            *enabled && key.trim().parse::<Shortcut>().ok() == Some(default)
+        });
+        if !taken {
+            if let Some(row) = result.iter_mut().find(|row| row.2 == "palette") {
+                row.1 = "Ctrl+K";
+            }
+        }
+    }
     result
 }
+
+pub fn palette_key(config: &Config) -> &str {
+    configured(config)
+        .into_iter()
+        .find(|row| row.2 == "palette")
+        .map_or("", |row| row.1)
+}
+
 pub fn active_bindings(config: &Config) -> Vec<String> {
     configured(config)
         .into_iter()
@@ -265,7 +289,7 @@ mod tests {
     fn defaults_and_existing_partial_configs_keep_playback_shortcuts() {
         let config: Config = serde_json::from_str(r#"{"version":4}"#).unwrap();
         let bindings = bindings(&config).unwrap();
-        assert_eq!(bindings.len(), 3);
+        assert_eq!(bindings.len(), 4);
         assert_eq!(bindings[0].shortcut, "Ctrl+Alt+Space".parse().unwrap());
         assert_eq!(bindings[1].shortcut, "Ctrl+Alt+ArrowRight".parse().unwrap());
         assert_eq!(bindings[2].shortcut, "Ctrl+Alt+ArrowLeft".parse().unwrap());
@@ -276,7 +300,7 @@ mod tests {
         let config = Config::default()
             .patched(json!({"media_shortcuts": {"next": ""}}))
             .unwrap();
-        assert_eq!(bindings(&config).unwrap().len(), 2);
+        assert_eq!(bindings(&config).unwrap().len(), 3);
         assert_eq!(config.media_shortcuts.play_pause, "Ctrl+Alt+Space");
         assert_eq!(config.media_shortcuts.previous, "Ctrl+Alt+ArrowLeft");
         for patch in [
@@ -299,6 +323,43 @@ mod tests {
         assert_eq!(error["other"], "Play / pause");
         let disabled = config.patched(json!({"hotkeys_enabled": false})).unwrap();
         assert!(bindings(&disabled).is_ok());
+    }
+
+    #[test]
+    fn palette_defaults_to_player_only_and_respects_existing_assignments() {
+        let base = Config::default()
+            .patched(json!({"hotkeys_enabled":false}))
+            .unwrap();
+        assert!(local(&base, "palette"));
+        assert_eq!(palette_key(&base), "Ctrl+K");
+        assert!(bindings(&base)
+            .unwrap()
+            .iter()
+            .any(|b| b.enabled && b.id == "palette"));
+        let previous = base
+            .patched(
+                json!({"desktop_shortcuts":{"mute":"Control+K"},"local_shortcuts":{"mute":true}}),
+            )
+            .unwrap();
+        assert_eq!(palette_key(&previous), "");
+        assert!(bindings(&previous).is_ok());
+        let conflict = previous
+            .patched(json!({"desktop_shortcuts":{"palette":"Ctrl+K"}}))
+            .unwrap();
+        assert_eq!(
+            bindings(&conflict).err().unwrap()["kind"],
+            "duplicate-shortcut"
+        );
+        let custom = previous
+            .patched(json!({"desktop_shortcuts":{"palette":"F9"}}))
+            .unwrap();
+        assert_eq!(palette_key(&custom), "F9");
+        assert_ne!(active_bindings(&base), active_bindings(&custom));
+        let off = base
+            .patched(json!({"desktop_shortcuts":{"palette":""}}))
+            .unwrap();
+        assert_eq!(palette_key(&off), "");
+        assert!(bindings(&off).unwrap().iter().all(|b| b.id != "palette"));
     }
 
     #[test]
@@ -378,7 +439,7 @@ mod tests {
                 .iter()
                 .filter(|b| b.enabled)
                 .count(),
-            1
+            2
         );
         assert_ne!(active_bindings(&scoped), active_bindings(&base));
         let duplicate = scoped

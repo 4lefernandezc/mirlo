@@ -10,6 +10,7 @@
     "allow-manage-storage",
     "allow-manage-library",
     "allow-open-music-link",
+    "allow-palette-action",
     "allow-restore-session",
     "allow-restart-app",
     "allow-reset-plugin",

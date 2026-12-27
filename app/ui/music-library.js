@@ -284,7 +284,8 @@ window.renderMusicLibrary = ({node,t,invoke,status,el}) => {
 
   main.hidden=true;
   route.disabled=false;
-  window.mirloLibrary=show=>{
+  window.mirloLibrary=(show,view)=>{
+    if (!show && window.location?.hash==='#library') window.location.hash='';
     if (!show && main.hidden) return;
     main.hidden=!show;
     document.documentElement.dataset.library=String(show);
@@ -294,12 +295,16 @@ window.renderMusicLibrary = ({node,t,invoke,status,el}) => {
     document.title='Mirlo - '+t(show?'My library':'Settings');
     window.scrollTo?.(0,0);
     status('');
+    if (show && view) {
+      query.search=search.value='';
+      return selectView(view);
+    }
     if (show) return load();
     prompt.textContent='';
     now.textContent=list.textContent='';
   };
   route.addEventListener('click',()=>window.mirloLibrary(main.hidden));
-  for (const event of ['focus','mirlo:quick-settings','mirlo:track']) {
+  for (const event of ['focus','mirlo:quick-settings','mirlo:track','mirlo:library']) {
     window.addEventListener(event,()=>{if(!main.hidden) return load();});
   }
   if (window.location?.hash==='#library') window.mirloLibrary(true);

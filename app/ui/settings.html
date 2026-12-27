@@ -190,6 +190,31 @@
       #music .music-collections label { overflow-wrap:anywhere; }
       #music .music-empty { text-align:center; padding:24px; color:var(--muted); }
       .music-page { justify-content:center; margin:12px 0; }
+      #commands { display:inline-flex; gap:10px; align-items:center; }
+      kbd { font-family:inherit; line-height:1.4; font-size:12px; padding:1px 5px; border:1px solid #4b505b; border-radius:4px; color:var(--muted); }
+      #command-dialog {
+        width:min(640px,calc(100vw - 40px)); padding:0; margin:8vh auto auto;
+        background:var(--card); color:var(--text); border:1px solid #424855;
+        border-radius:12px; box-shadow:0 18px 58px #0009; overflow:hidden;
+      }
+      #command-dialog[open] { display:flex; flex-direction:column; max-height:84vh; }
+      #command-dialog::backdrop { background:#06080dd9; }
+      .command-top, .command-hints { display:flex; align-items:center; padding:12px 16px; gap:10px; }
+      .command-top { border-bottom:1px solid var(--card-border); }
+      .command-top:focus-within { border-color:var(--accent); }
+      #command-query { padding:4px 0; font-size:17px; border:none; outline:none; background:transparent; min-width:0; }
+      #command-close { padding:3px 8px; font-size:12px; }
+      #command-results { padding:0 8px 8px; overflow-y:auto; overscroll-behavior:contain; min-height:60px; }
+      .command-heading { padding:12px 10px 4px; color:var(--muted); font-weight:600; font-size:12px; }
+      .command-result { display:flex; padding:8px 10px; gap:16px; align-items:center; cursor:pointer; border-radius:6px; }
+      .command-result:hover { background:#262c34; }
+      .command-result[aria-selected=true] { background:#3a3022; box-shadow:inset 3px 0 var(--accent); }
+      .command-result span, .command-result small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .command-result small { max-width:46%; margin:0 0 0 auto; }
+      .command-result[aria-selected=true] span { color:#ffca77; }
+      .command-message:not(:empty) { padding:6px 16px; color:var(--muted); font-size:13px; }
+      .command-hints { gap:7px; color:var(--muted); border-top:1px solid var(--card-border); font-size:12px; }
+      .command-hints kbd+span { margin-right:10px; }
     </style>
     <script defer src="settings-i18n.js"></script>
     <script defer src="settings-controls.js"></script>
@@ -197,6 +222,7 @@
     <script defer src="theme-editor.js"></script>
     <script defer src="settings-manager.js"></script>
     <script defer src="music-library.js"></script>
+    <script defer src="command-palette.js"></script>
     <script defer src="settings.js"></script>
   </head>
   <body>
@@ -205,6 +231,7 @@
         <h1 id="settings-title" data-i18n="Mirlo — Settings">Mirlo — Settings</h1>
         <p id="settings-subtitle" data-i18n="Your preferences, saved on this device.">Your preferences, saved on this device.</p>
       </div>
+      <button id="commands" aria-haspopup="dialog" aria-keyshortcuts="Control+k" disabled><span data-i18n="Commands">Commands</span><kbd>Ctrl K</kbd></button>
       <button id="library-switch" disabled data-i18n="My library">My library</button>
       <button id="reload" class="primary" disabled data-i18n="Reload player">Reload player</button>
       <button id="restart" hidden data-i18n="Restart Mirlo">Restart Mirlo</button>

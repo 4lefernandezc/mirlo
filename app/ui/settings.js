@@ -9,19 +9,28 @@
   function jumpToPlugin(id) {
     const row = rows.find(row => row.element.dataset.plugin === id);
     if (!row) return;
+    jumpToSetting(row);
+  }
+  function jumpToSetting(row) {
+    window.mirloLibrary(false);
     const target = row.element;
+    if (target.tagName.toLowerCase()==='details') target.open=true;
     el('category').value = row.category;
     el('search').value = '';
     el('enabled-only').checked = false;
     filter();
     target.scrollIntoView({block:'center'});
-    target.querySelector('input')?.focus({preventScroll:true});
+    target.querySelector('summary, input:not(:disabled), select:not(:disabled), button:not(:disabled)')?.focus({preventScroll:true});
   }
   let lastSaveFailed = false;
   async function refreshRuntime() {
     runtime = await invoke('get_settings_runtime');
     pendingReload = runtime.reloadPending ?? pendingReload;
     updateRecovery();
+    const palette=el('shortcut-palette');
+    if (palette && !palette.disabled && document.activeElement!==palette && typeof runtime.paletteKey==='string') {
+      palette.value=runtime.paletteKey;
+    }
     const savings = el('reduce_background_usage');
     if (savings && !savings.disabled && typeof runtime.reduceBackgroundUsage === 'boolean') {
       fullConfig.reduce_background_usage = runtime.reduceBackgroundUsage;
@@ -31,10 +40,10 @@
       if (el(key) && !el(key).disabled) el(key).checked = !!runtime[key];
     }
   }
-  function addRow(element, category, enabled, panel = false, searchText = element.textContent) {
+  function addRow(element, category, enabled, panel = false, searchText = element.textContent, title) {
     const group = groups.get(category);
     (panel ? group.plugins : group.general).appendChild(element);
-    rows.push({element, category, enabled, text: normalized(searchText)});
+    rows.push({element, category, enabled, title:title ? translate(title) : element.children[0].textContent, text: normalized(searchText)});
   }
   const generalFields = [
     ['autostart','Launch at login','General','now'],
@@ -214,7 +223,7 @@
       label.append(control, copy);
       bind(control, () => fullConfig[key], (value) => ({ [key]: value }), apply);
       groups.get(category).general.appendChild(label);
-      rows.push({ element: label, category, text: normalized(`${translate(title)} ${translate(description || '')}`),
+      rows.push({ element: label, category, title:translate(title), text: normalized(`${translate(title)} ${translate(description || '')}`),
         enabled: () => !!fullConfig[key] });
     }
   }
@@ -298,42 +307,45 @@
     input.addEventListener('keydown',event => { if (event.key === 'Enter') open(); });
     label.appendChild(input);
     card.append(label,button);
-    addRow(card,'General',()=>true,true);
+    addRow(card,'General',()=>true,true,undefined,'YouTube Music link');
   }
 
+  const shortcuts = [
+    ['play_pause', 'Play / pause', 'Ctrl+Alt+Space'],
+    ['next', 'Next track', 'Ctrl+Alt+ArrowRight'],
+    ['previous', 'Previous track', 'Ctrl+Alt+ArrowLeft'],
+    ['volumeUp', 'Volume up', ''],
+    ['volumeDown', 'Volume down', ''],
+    ['markA','Set point A',''],
+    ['markB','Set point B',''],
+    ['clearAB','Clear A-B loop',''],
+    ['mute', 'Mute / unmute', ''],
+    ['repeat','Cycle repeat mode',''],
+    ['back', 'Back 10 seconds', ''],
+    ['forward', 'Forward 10 seconds', ''],
+    ['copyLink', 'Copy song link', ''],
+    ['copyTitle', 'Copy title and artist', ''],
+    ['album', 'Open album', ''],
+    ['artist', 'Open artist', ''],
+    ['eq', 'Toggle equalizer', ''],
+    ['profile', 'Next EQ profile', ''],
+    ['extend', 'Add 10 min', ''],
+    ['lyrics', 'Show / hide lyrics', ''],
+    ['slower', 'Decrease speed', ''],
+    ['faster', 'Increase speed', ''],
+    ['favorite', 'Like song', ''],
+    ['privacy', 'Toggle discreet session', ''],
+    ['window', 'Show / hide Mirlo', ''],
+    ['settings', 'Open Settings', ''],
+    ['palette','Command palette','Ctrl+K'],
+  ];
   function renderMediaShortcuts() {
     const article = node('article', undefined, 'plugin');
     article.id = 'media-shortcuts';
     article.append(node('strong', translate('Playback shortcuts')),
       node('p', translate('Enter an accelerator such as Ctrl+Alt+K. Leave empty to disable an action. Restart Mirlo to apply.'), 'desc'));
     const options = node('div', undefined, 'options');
-    for (const [key, title, fallback] of [
-      ['play_pause', 'Play / pause', 'Ctrl+Alt+Space'],
-      ['next', 'Next track', 'Ctrl+Alt+ArrowRight'],
-      ['previous', 'Previous track', 'Ctrl+Alt+ArrowLeft'],
-      ['volumeUp', 'Volume up', ''],
-      ['volumeDown', 'Volume down', ''],
-      ['markA','Set point A',''],
-      ['markB','Set point B',''],
-      ['clearAB','Clear A-B loop',''],
-      ['mute', 'Mute / unmute', ''],
-      ['back', 'Back 10 seconds', ''],
-      ['forward', 'Forward 10 seconds', ''],
-      ['copyLink', 'Copy song link', ''],
-      ['copyTitle', 'Copy title and artist', ''],
-      ['album', 'Open album', ''],
-      ['artist', 'Open artist', ''],
-      ['eq', 'Toggle equalizer', ''],
-      ['profile', 'Next EQ profile', ''],
-      ['extend', 'Add 10 min', ''],
-      ['lyrics', 'Show / hide lyrics', ''],
-      ['slower', 'Decrease speed', ''],
-      ['faster', 'Increase speed', ''],
-      ['favorite', 'Like song', ''],
-      ['privacy', 'Toggle discreet session', ''],
-      ['window', 'Show / hide Mirlo', ''],
-      ['settings', 'Open Settings', ''],
-    ]) {
+    for (const [key, title, fallback] of shortcuts) {
       const label = node('label', translate(title), 'field');
       const input = node('input');
       input.type = 'text';
@@ -343,9 +355,9 @@
       input.spellcheck = false;
       input.autocomplete = 'off';
       const volume = ['volumeUp','volumeDown'].includes(key);
-      const field = fallback ? 'media_shortcuts' : 'desktop_shortcuts';
+      const field = ['play_pause','next','previous'].includes(key) ? 'media_shortcuts' : 'desktop_shortcuts';
       const read = () => volume ? fullConfig.plugins['precise-volume']?.globalShortcuts?.[key] ?? '' :
-        fullConfig[field]?.[key] ?? fallback;
+        fullConfig[field]?.[key] ?? (key==='palette' ? runtime.paletteKey ?? fallback : fallback);
       const patch = value => volume ? {plugins:{'precise-volume':{globalShortcuts:{[key]:value.trim()}}}} :
         { [field]: { [key]: value.trim() } };
       if (volume) {
@@ -356,7 +368,7 @@
       label.appendChild(input);
       const widget = controls.shortcut(label,input,key,fallback,read,patch);
       const scope = controls.select('scope-' + key,'Shortcut scope', [['global','Global'],['local','Player only']],
-        () => fullConfig.local_shortcuts?.[key] ? 'local':'global',
+        () => (fullConfig.local_shortcuts?.[key] ?? (key==='palette')) ? 'local':'global',
         mode => ({local_shortcuts:{[key]:mode==='local'}}),'restart');
       widget.appendChild(scope);
       options.appendChild(widget);
@@ -365,8 +377,9 @@
     article.appendChild(node('small', translate('Volume keys require Precise volume.')));
     article.appendChild(node('small', translate('Availability is checked when saving. Another app may claim the combination later. Global app shortcuts on Linux require X11.')));
     groups.get('General').plugins.appendChild(article);
-    rows.push({ element: article, category: 'General',
+    rows.push({ element: article, category: 'General', title:translate('Playback shortcuts'),
       text: normalized(article.textContent), enabled: () => !!fullConfig.hotkeys_enabled ||
+        (fullConfig.local_shortcuts?.palette ?? true) && !!el('shortcut-palette').value ||
         Object.values(fullConfig.local_shortcuts || {}).some(Boolean) });
   }
 
@@ -459,7 +472,7 @@
     });
     refreshGroup = null;
     groups.get(category).plugins.appendChild(article);
-    rows.push({ element: article, category, enabled,
+    rows.push({ element: article, category, enabled, title:translate(plugin.name),
       text: normalized([plugin.id, article.textContent,
         ...(plugin.options || []).map(option => translate(option.label))].join(' ')) });
   }
@@ -497,7 +510,9 @@
     if (snapshot.id !== timerState.id && ['minutes', 'track'].includes(snapshot.mode)) {
       el('timer-fade').checked = !!snapshot.fade;
     }
+    const changed = timerState.mode !== snapshot.mode;
     timerState = snapshot;
+    if (changed) window.refreshMirloCommands?.();
     scheduleCountdown();
     renderCountdown();
     filter();
@@ -525,6 +540,7 @@
       acceptTimer(await invoke('set_sleep_timer', { preset, fade:el('timer-fade').checked }));
       status(translate(preset === 'off' ? 'Timer canceled.' :
         preset === 'extend' ? 'Added 10 minutes.' : 'Timer started.'));
+      return true;
     } catch (error) {
       status(`${translate('Could not set the timer.')} ${translate(String(error))}`, true);
     } finally {
@@ -585,7 +601,7 @@
     article.append(actions, fadeLabel, countdown,
       node('small', translate('Changing tracks cancels the end-of-track timer. System sleep counts toward timed pauses.')));
     groups.get('Playback').plugins.appendChild(article);
-    rows.push({ element: article, category: 'Playback', text: normalized(article.textContent),
+    rows.push({ element: article, category: 'Playback', title:translate('Sleep timer'), text: normalized(article.textContent),
       enabled: () => timerState.mode !== 'off' });
     renderCountdown();
   }
@@ -639,6 +655,10 @@
       window.renderMusicLibrary({node, t:translate, invoke, status, el});
       controls.diagnostics();
       for (const plugin of manifest) renderPlugin(plugin);
+      window.installCommandPalette({
+        node, t:translate, invoke, el, normalized, rows, shortcuts, jumpToSetting, status,
+        timer:()=>timerState, setTimer, runtime:()=>runtime, config:()=>fullConfig, saved:()=>saveQueue,
+      });
       for (const id of ['search', 'category', 'enabled-only', 'reload']) el(id).disabled = false;
       filter();
       let applied = false;

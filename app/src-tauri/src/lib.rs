@@ -140,6 +140,17 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let commands = MenuItem::with_id(
+        app,
+        "action-palette",
+        if es {
+            "Paleta de comandos"
+        } else {
+            "Command palette"
+        },
+        true,
+        None::<&str>,
+    )?;
     let previous = MenuItem::with_id(
         app,
         "previous",
@@ -204,6 +215,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
             &sep,
             &actions,
             &quick_menu,
+            &commands,
             &library,
             &settings,
             &recovery,
@@ -227,10 +239,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => open_settings_detached(app),
-            "library" => {
-                let handle = app.clone();
-                std::thread::spawn(move || open_settings_window(&handle, true));
-            }
+            "library" => open_settings_page(app, SettingsPage::Library),
             id if id.starts_with("action-") => desktop::run(app, &id[7..]),
             id if id.starts_with("quick-") => quick_settings::handle(app, id),
             "check-updates" => updates::check_now(app),
@@ -281,36 +290,43 @@ fn debug_browser_args() -> Option<String> {
         .map(|port| format!("--remote-debugging-port={port}"))
 }
 
+enum SettingsPage {
+    Preferences,
+    Library,
+    Commands,
+}
+
 /// Opens (or focuses) the local settings window served from `ui/`.
 /// It shares the WebView2 environment with the player window (same
 /// `data_directory` + browser args), which WebView2 requires for webviews
 /// with identical environment options.
-fn open_settings_window(app: &AppHandle, library: bool) {
-    let page = if library {
-        "settings.html#library"
-    } else {
-        "settings.html"
+fn open_settings_window(app: &AppHandle, destination: SettingsPage) {
+    let fragment = match destination {
+        SettingsPage::Preferences => "",
+        SettingsPage::Library => "#library",
+        SettingsPage::Commands => "#commands",
     };
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
-        let _ = window.eval(if library {
-            "window.mirloLibrary?.(true)"
-        } else {
-            "window.mirloLibrary?.(false)"
-        });
+        let _ = window.eval(format!("window.mirloRoute?.('{fragment}')"));
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         return;
     }
-    let mut builder = WebviewWindowBuilder::new(app, SETTINGS_WINDOW, WebviewUrl::App(page.into()))
-        .title(if locale::settings_language() == "es" {
-            "Mirlo - Ajustes"
-        } else {
-            "Mirlo - Settings"
-        })
-        .inner_size(960.0, 700.0)
-        .min_inner_size(640.0, 480.0)
-        .background_color(tauri::window::Color(18, 18, 18, 255));
+    let page = format!("settings.html{fragment}");
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        SETTINGS_WINDOW,
+        WebviewUrl::App("settings.html".into()),
+    )
+    .title(if locale::settings_language() == "es" {
+        "Mirlo - Ajustes"
+    } else {
+        "Mirlo - Settings"
+    })
+    .inner_size(960.0, 700.0)
+    .min_inner_size(640.0, 480.0)
+    .background_color(tauri::window::Color(18, 18, 18, 255));
 
     #[cfg(target_os = "windows")]
     {
@@ -345,9 +361,13 @@ fn open_settings_window(app: &AppHandle, library: bool) {
 /// Creates the settings window off the event-loop thread. `build()` posts the
 /// creation to the loop and waits for the result, so calling it inline from a
 /// command/menu handler deadlocks and leaves the window on about:blank.
-fn open_settings_detached(app: &AppHandle) {
+fn open_settings_page(app: &AppHandle, destination: SettingsPage) {
     let handle = app.clone();
-    std::thread::spawn(move || open_settings_window(&handle, false));
+    std::thread::spawn(move || open_settings_window(&handle, destination));
+}
+
+fn open_settings_detached(app: &AppHandle) {
+    open_settings_page(app, SettingsPage::Preferences);
 }
 
 /// WebView2 script dialogs (alert/confirm/prompt, and Chromium's reload
@@ -491,6 +511,7 @@ fn get_settings_runtime(state: tauri::State<'_, AppState>) -> Result<Value, Stri
     Ok(serde_json::json!({
         "windows": cfg!(windows),
         "restartPending": restart_pending,
+        "paletteKey": hotkeys::palette_key(&config),
         "canRestore":config.resume_playback && !session.discreet && state.previous_session.is_some(),
         "reduceBackgroundUsage": config.reduce_background_usage,
         "reloadPending": session.reload_pending,
@@ -997,8 +1018,42 @@ fn restore_session(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<
 #[tauri::command]
 fn open_music_link(app: AppHandle, link: String) -> Result<(), String> {
     let url = startup::music_link(&link).ok_or("Invalid music link")?;
+    navigate_music(app, url.parse().map_err(|_| "Invalid music link")?)
+}
+
+// Only the local Settings capability may invoke these commands. Neither
+// arbitrary JavaScript nor arbitrary navigation targets cross this boundary.
+#[tauri::command]
+fn palette_action(app: AppHandle, action: String, query: Option<String>) -> Result<(), String> {
+    match action.as_str() {
+        "search" => navigate_music(
+            app,
+            startup::music_search(query.as_deref().unwrap_or_default()).ok_or("Invalid search")?,
+        ),
+        "dismiss" => app
+            .get_webview_window(SETTINGS_WINDOW)
+            .ok_or("Missing settings")?
+            .close()
+            .map_err(|e| e.to_string()),
+        id if desktop::palette_player_action(id) => {
+            if id == "lyrics"
+                && !app
+                    .state::<AppState>()
+                    .session
+                    .lock()
+                    .is_ok_and(|s| !s.safe)
+            {
+                return Err("Unavailable in recovery mode.".into());
+            }
+            desktop::run(&app, id);
+            Ok(())
+        }
+        _ => Err("Invalid command".into()),
+    }
+}
+
+fn navigate_music(app: AppHandle, target: tauri::Url) -> Result<(), String> {
     let window = main_window(&app).ok_or("Missing player")?;
-    let target = url.parse().map_err(|_| "Invalid music link")?;
     if let Ok(mut saved) = app.state::<AppState>().resume_target.lock() {
         *saved = None;
     }
@@ -1218,7 +1273,7 @@ pub fn run() {
             // `mirlo.exe --settings` opens the settings window directly
             // (handy for testing and for shortcuts).
             if std::env::args().any(|arg| arg == "--settings") {
-                open_settings_window(&handle, false);
+                open_settings_window(&handle, SettingsPage::Preferences);
             }
 
             // Signed-release auto-update: silent check, prompts only when a
@@ -1240,6 +1295,7 @@ pub fn run() {
             settings_archive::manage_settings,
             storage::manage_storage,
             open_music_link,
+            palette_action,
             restore_session,
             get_player_config,
             set_plugin_config,

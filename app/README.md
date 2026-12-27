@@ -266,7 +266,9 @@ node --test tools/tests/*.test.mjs
 
 On Windows with Mirlo closed, run `./tools/tests/settings-profile.test.ps1`
 after a debug build. It uses Node 24 and WebView2's local debug port with
-a temporary profile. It checks the Settings UI, backup, restore, cache,
+a temporary profile. It opens the palette through a test-only F9 player
+binding with global shortcuts disabled, searches the local history, checks
+Ctrl+K in Settings and dispatches repeat. It checks backup, restore, cache,
 log cleanup and recovery mode. It also exercises local favorites, collection
 membership, history deletion and reloading saved links with a synthetic
 listen. To test alongside an installed instance,

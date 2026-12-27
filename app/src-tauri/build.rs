@@ -10,6 +10,7 @@ fn main() {
             "manage_storage",
             "manage_library",
             "open_music_link",
+            "palette_action",
             "restore_session",
             "get_player_config",
             "set_plugin_config",

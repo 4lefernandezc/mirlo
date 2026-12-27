@@ -102,7 +102,7 @@ pub struct PlayerState {
     pub resumable: Option<PlaybackState>,
 }
 
-fn is_media_report(kind: &str) -> bool {
+pub(crate) fn is_media_report(kind: &str) -> bool {
     matches!(
         kind,
         "time-changed"

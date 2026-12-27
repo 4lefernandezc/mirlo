@@ -1,9 +1,56 @@
 # Settings and sleep timer
 
-Settings profiles, backups and storage are [unreleased](../../CHANGELOG.md#unreleased).
+My library, local history, settings profiles, backups and storage are [unreleased](../../CHANGELOG.md#unreleased).
 
 Open Settings with the sliders button in the player, from the tray menu or
 with `mirlo.exe --settings`.
+
+## My library
+
+Open **My library** from the tray or the top of Settings. Use the **Settings**
+button to return to your preferences. The two views share one local window.
+
+- Choose **Favorite** or **Listen later** beside the current track or a
+  history entry to save it. Each mark can be switched off independently.
+  The item stays in **Saved** until you choose **Manage → Remove from library**.
+  These marks leave your YouTube Music likes and playlists unchanged.
+- Use **Save a YouTube Music link** to add a track, artist, album or playlist.
+  Paste an HTTPS link from `music.youtube.com`, enter a title and optionally
+  an artist. Use the type selector for ambiguous album, playlist or
+  `/browse` links. Saving the same canonical link updates its label.
+- Enter a name and choose **Create collection**. Use **Manage** on an item
+  to add it to one or more collections. Select a collection to view it,
+  rename it or delete it. Deleting a collection keeps its items in **Saved**.
+- Search by title or artist and filter by type. Select a title to open the
+  official player. Availability and sign-in requirements depend on YouTube
+  Music. Mirlo stores references on this device and does not save audio.
+
+The library holds up to 2,000 saved items and 64 collections. Collection
+names can contain up to 48 characters. **General → Storage** measures the
+library file. Settings exports, profiles and restore points exclude it.
+
+### Listening history
+
+Under **My library → History**, enable **Record local history** to start.
+It defaults off and works independently of playback restoration. The default
+retention is 30 days. Choose 7, 30 or 90 days, or **No time limit**. All
+options keep at most 5,000 listens. Shortening the period can delete old
+entries after confirmation. Turning off recording keeps existing entries.
+
+Each entry shows the local date and time, estimated listening time, status
+and count of retained plays for that track. Counts include partial listens.
+Mirlo counts a play after it sees playback advance. It excludes reported
+ads and ignores pauses, seeks, stalls and gaps longer than five seconds.
+**Finished** means the player reported an end or the track changed after
+reaching 90% of its duration. **Skipped** means the track changed earlier.
+**Partial** includes ongoing listens and sessions interrupted by a reload,
+a discreet session or quitting. Use **Refresh** for the latest elapsed time.
+
+Choose **Manage → Delete listen** for a single entry. **Clear history**
+removes all listens, including filtered results. Both actions keep saved
+items and leave the service's history unchanged. A discreet session hides
+the current track in the library and suspends local recording. Existing
+saved items and history remain accessible.
 
 ## Starting Mirlo and opening links
 
@@ -121,7 +168,7 @@ the loop and prevents new marks until the timer ends or is cancelled.
 ## Session privacy and recovery
 
 - **General → Discreet session** suspends Discord, notifications, track titles
-  in the tray, position saves, LRCLib lyrics and SponsorBlock queries. It
+  in the tray, position saves, local history, LRCLib lyrics and SponsorBlock queries. It
   preserves the previous resume file. YouTube Music history, desktop media
   controls, preference saves and update checks operate independently.
 - **Run without extensions** reloads the player without extensions or custom

@@ -636,6 +636,7 @@
       window.renderSettingsManager({
         node, t:translate, row:addRow, status, run:manage, categories, labels:managerLabels, manifest, jump:jumpToPlugin,
       });
+      window.renderMusicLibrary({node, t:translate, invoke, status, el});
       controls.diagnostics();
       for (const plugin of manifest) renderPlugin(plugin);
       for (const id of ['search', 'category', 'enabled-only', 'reload']) el(id).disabled = false;

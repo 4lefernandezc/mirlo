@@ -37,8 +37,14 @@ window.__TAURI_INTERNALS__ = {
         {category:'General',path:'desktop_shortcuts.settings',before:null,after:'Ctrl+Alt+T'},
       ];
     }
+    if (cmd === 'manage_library') {
+      const item={title:'A'.repeat(180),artist:'B'.repeat(120),link:'https://music.youtube.com/watch?v=abcdefghijk',kind:'track'};
+      const current={item,saved:true,later:false,favorite:true,collections:[]};
+      return {current,entries:[{...current,listen:{id:1,milliseconds:87000,started:1000,outcome:'skipped'},plays:3}],
+        collections:['C'.repeat(48)],recording:true,history:1,days:30,total:1,page:0,pages:1};
+    }
     if (cmd === 'manage_storage') return {total:4096,cache:1024,settings:512,other:2560,logs:0,
-      temporary:0,library:0,offsets:0,extensions:[{id:'user-theme',bytes:250}]};
+      temporary:0,library:0,music:0,offsets:0,extensions:[{id:'user-theme',bytes:250}]};
     if (cmd === 'get_sleep_timer') return {id:0, mode:'off'};
     if (cmd === 'patch_settings') {
       Object.assign(settings.plugins, args.patch.plugins || {});
@@ -117,6 +123,17 @@ window.__TAURI_INTERNALS__ = {
   el('search').value='ecualizador';
   el('search').dispatchEvent(new Event('input'));
   check(slider.offsetHeight > 0 && !el('timer-custom').offsetWidth, 'filter');
+  await window.mirloLibrary(true);
+  check(!el('preferences').offsetWidth && el('music').offsetWidth, 'open library');
+  check(el('music').textContent.includes('Escuchar después'), 'library localization');
+  check(document.documentElement.scrollWidth <= innerWidth, 'library overflow');
+  el('music-history').click();
+  await new Promise(resolve=>setTimeout(resolve,40));
+  check(el('music-record').checked && el('music').textContent.includes('1:27'), 'history');
+  document.querySelector('#music .music-now .music-actions button:last-child').click();
+  check(document.documentElement.scrollWidth <= innerWidth, 'history overflow');
+  await window.mirloLibrary(false);
+  check(!el('music').offsetWidth && slider.offsetWidth, 'return to settings');
   document.title = 'Passed Settings layout and interaction at ' + window.innerWidth + 'px';
 })().catch(err=>{document.title='Failed ' + err;});
 """

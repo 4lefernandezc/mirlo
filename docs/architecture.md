@@ -104,6 +104,35 @@ controls, entering a discreet session or disabling resume. Early cancellation
 also disarms later retries. The startup policy can force the saved track to
 open paused while preserving its position.
 
+## Local music library
+
+The tray opens the same embedded Settings page at `#library`. Its
+`manage_library` command is available only in the local window. The player
+reports its existing media state and receives no library data. Settings
+requests 25 items per page when opened, filtered or refreshed. Track changes
+send an empty notification to an existing Settings window. Search and
+collection edits run locally. The existing `open_music_link` command validates
+destinations again before navigating the player.
+
+`music-library.json` contains local marks, collections, history preferences
+and recent listens. It stores a canonical link, type, title and artist
+for each reference. Track URLs retain only the video ID. The shell reads
+at most 24 MiB, validates the format and preserves unreadable files.
+Manual changes replace the in-memory catalog only after a successful
+temporary file write and rename. Neither playback snapshots nor preference
+backups contain this catalog. See [My library](user/settings.md#my-library)
+for limits and deletion behavior.
+
+Recording starts disabled. Rust measures time between advancing samples
+with a monotonic clock, independently of resume. An ad, pause or seek
+invalidates the timing sample. A discreet session drops the active listen.
+Deleting its row keeps the in-memory play identifier until a track change,
+end or reload so later progress cannot recreate it. The shell checks
+retention on load, on library access and hourly during player reports.
+Automatic saves are throttled to once per minute, with pending changes
+flushed at normal exit, restart and discreet-mode transitions. Abrupt
+termination can lose the latest unflushed progress.
+
 ## Playback events and extended recovery
 
 `activity.rs` receives Windows session and power messages on the player

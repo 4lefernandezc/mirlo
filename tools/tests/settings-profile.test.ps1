@@ -37,6 +37,21 @@ try {
         resume_playback = $false
         lyric_offsets = @{ sample = 250 }
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir.FullName 'config.json') -Encoding utf8
+    # Seed one synthetic listen without navigating to a song or signing in.
+    $song = @{ link='https://music.youtube.com/watch?v=abcdefghijk'; kind='track'; title='Fixture'; artist='Test' }
+    $musicPath = Join-Path $dir.FullName 'music-library.json'
+    @{
+        version = 1
+        recording = $false
+        days = 30
+        serial = 1
+        collections = @()
+        saved = @()
+        history = @(@{
+            id=1; item=$song; started=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            milliseconds=73000; outcome='skipped'
+        })
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $musicPath -Encoding utf8
     $process = Start-Process @launch -ArgumentList '--settings','--safe-mode'
     @'
 import assert from 'node:assert/strict';
@@ -106,6 +121,37 @@ for (const action of ['cache','logs','lyricChoices']) {
   const result = await check(el('status')+'.textContent');
   assert.match(result,action==='lyricChoices' ? /outside discreet and recovery/ : /Cleanup requested/);
 }
+await click('library-switch');
+await waitFor(el('music')+".textContent.includes('Save the current track')");
+await click('music-history');
+await waitFor(el('music')+".textContent.includes('1:13')");
+const row="#music .music-line:not(.music-now .music-line)";
+const press=(selector)=>check('document.querySelector('+JSON.stringify(selector)+').click()');
+await press(row+' .music-actions button');
+await waitFor("document.querySelector('#music .music-line button[aria-pressed=true]')");
+await click('music-clear');
+await click('music-confirm');
+await waitFor(el('music')+".textContent.includes('No listens recorded')");
+await click('music-favorite');
+await waitFor(el('music')+".textContent.includes('Fixture')");
+await check(el('music-name')+".value='Commute'");
+await click('music-create');
+await waitFor(el('music-collections')+".value==='collection:Commute'");
+await click('music-all');
+await waitFor(el('music')+".textContent.includes('Fixture')");
+await press(row+' .music-actions button:last-child');
+await press(row+' .music-collections input');
+await waitFor("document.querySelector('#music fieldset:enabled')");
+await check(el('music-save-link')+".value='https://music.youtube.com/playlist?list=PL123&si=private'");
+await check(el('music-title')+".value='Local list'");
+await click('music-add');
+await waitFor(el('music')+".textContent.includes('Local list')");
+await check("location.hash='library';location.reload()");
+await sleep(300);
+await waitFor(el('music')+"?.textContent.includes('Local list')");
+assert.equal(await check(el('music')+'.hidden'),false);
+await click('library-switch');
+await waitFor(el('music')+'.hidden');
 socket.close();
 clearTimeout(timer);
 '@ | node --input-type=module - $port
@@ -115,7 +161,14 @@ clearTimeout(timer);
     if (!$config.tray_title -or $config.lyric_offsets.sample -ne 250 -or $library.backups.Count -ne 2) {
         throw 'Settings were not preserved.'
     }
-    Write-Host 'WebView2 profile, preview, backup, restore, disk cache, log cleanup and recovery mode passed.'
+    $music = Get-Content -LiteralPath $musicPath -Raw | ConvertFrom-Json -AsHashtable
+    if ($music.history.Count -or $music.saved.Count -ne 2 -or !$music.saved[0].favorite -or
+        $music.saved[0].collections[0] -ne 'Commute' -or
+        $music.saved[1].item.link -ne 'https://music.youtube.com/playlist?list=PL123') {
+        throw 'Music library did not persist.'
+    }
+    if (($library | ConvertTo-Json -Depth 50) -match 'abcdefghijk') { throw 'History leaked into settings.' }
+    Write-Host 'WebView2 settings, backup, restore, cache, log cleanup, recovery, music library and history passed.'
 } finally {
     if ($process) {
         if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }

@@ -11,6 +11,18 @@ Current version: **0.1.15** (Windows and Linux).
 
 Unreleased changes on the stable codebase
 
+- My library is served from local Settings and the tray. Keep
+  `manage_library` local. Store only canonical YouTube Music references,
+  bounded metadata, collections and optional listens in `music-library.json`.
+  Saved favorites and Listen later are independent of YouTube Music likes.
+  Reopen references through `open_music_link`. Exclude library data from
+  every settings snapshot and keep automatic history off by default.
+- Count progress from existing media events only. Discreet sessions,
+  ads, seeks and stalls must never add listening time. Keep recording
+  independent of session restoration. Cap history at 5,000 entries and
+  respect 7/30/90-day or unlimited time retention. Never recreate a
+  deleted listen while its track is still playing.
+
 - Settings → General offers selective preference restore from JSON,
   16 named profiles and the last ten manual or automatic backups.
   Keep `manage_settings` and `manage_storage` local to Settings. Validate
@@ -158,6 +170,7 @@ app/src-tauri/src/quick_settings.rs  Native tray preferences and timer presets
 app/src-tauri/src/config.rs   Configuration defaults, patches and persistence
 app/src-tauri/src/preferences.rs  Extension field validation
 app/src-tauri/src/settings_archive.rs  Settings exchange, profiles and recovery
+app/src-tauri/src/library.rs  Music references, collections and listening history
 app/src-tauri/src/storage.rs  Local storage inventory and cleanup
 app/src-tauri/src/session.rs  Session modes, diagnostics, tray and lyric timing
 app/src-tauri/src/plugins.rs  Extension registry and Settings manifest

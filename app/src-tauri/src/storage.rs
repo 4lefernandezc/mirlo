@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager};
 const TEMP: &[&str] = &[
     "config.json.tmp",
     "settings-library.json.tmp",
+    "music-library.json.tmp",
     "window-state.json.tmp",
 ];
 const LOGS: &[&str] = &["logs/mirlo.log", "logs/mirlo.log.old"];
@@ -61,6 +62,7 @@ fn inspect(root: &Path, extra_cache: Option<u64>) -> Value {
     let mut total = extra_cache.unwrap_or(0);
     let mut cache = total;
     let (mut logs, mut settings, mut temp, mut library) = (0, 0, 0, 0);
+    let mut music = 0;
     let mut partial = extra_cache.is_none();
     let mut stack = vec![root.to_owned()];
     while let Some(folder) = stack.pop() {
@@ -101,11 +103,13 @@ fn inspect(root: &Path, extra_cache: Option<u64>) -> Value {
                 settings += size;
             } else if relative == Path::new("settings-library.json") {
                 library += size;
+            } else if relative == Path::new("music-library.json") {
+                music += size;
             }
         }
     }
     json!({"total":total,"cache":cache,"logs":logs,"temporary":temp,"settings":settings,
-        "library":library,"other":total-cache-logs-temp-settings-library,"partial":partial})
+        "library":library,"music":music,"other":total-cache-logs-temp-settings-library-music,"partial":partial})
 }
 
 #[cfg(windows)]
@@ -192,6 +196,7 @@ fn run(app: AppHandle, action: Action) -> Result<Value, &'static str> {
         Action::Temporary => {
             let _config = state.config.lock().map_err(|_| FAILED)?;
             let _window = crate::window_state::FILE_LOCK.lock().map_err(|_| FAILED)?;
+            let _music = state.library.lock().map_err(|_| FAILED)?;
             remove_files(&root, TEMP).map_err(|_| FAILED)?;
         }
         Action::LyricChoices => {
@@ -268,6 +273,7 @@ mod tests {
             "config.json",
             "playback.json",
             "settings-library.json",
+            "music-library.json",
             "other.tmp",
             "config.invalid-1.json",
         ] {
@@ -276,14 +282,15 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&browser, root.join("linked")).unwrap();
         let before = inspect(&root, Some(0));
-        assert_eq!(before["total"], 38);
+        assert_eq!(before["total"], 43);
         assert_eq!(before["cache"], 6);
         assert_eq!(before["logs"], 6);
-        assert_eq!(before["temporary"], 9);
+        assert_eq!(before["temporary"], 12);
         remove_files(&root, TEMP).unwrap();
         remove_logs(&root).unwrap();
         let after = inspect(&root, Some(11));
-        assert_eq!(after["total"], 34);
+        assert_eq!(after["total"], 36);
+        assert_eq!(after["music"], 2);
         assert_eq!(after["temporary"], 0);
         assert_eq!(after["logs"], 0);
         assert_eq!(fs::read_to_string(cookies).unwrap(), "private");

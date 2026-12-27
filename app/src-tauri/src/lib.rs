@@ -17,6 +17,7 @@ mod desktop;
 mod dialog;
 mod discord;
 mod hotkeys;
+mod library;
 mod locale;
 mod logging;
 mod media_controls;
@@ -53,6 +54,7 @@ const BRIDGE_JS: &str = include_str!("bridge.js");
 /// Shared shell state managed by Tauri.
 struct AppState {
     config: Mutex<Config>,
+    library: Mutex<library::Library>,
     startup_language: String,
     session: Mutex<session::Session>,
     startup_bindings: Vec<String>,
@@ -131,6 +133,13 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", toggle, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
     let es = locale::settings_language() == "es";
+    let library = MenuItem::with_id(
+        app,
+        "library",
+        if es { "Mi biblioteca" } else { "My library" },
+        true,
+        None::<&str>,
+    )?;
     let previous = MenuItem::with_id(
         app,
         "previous",
@@ -195,6 +204,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
             &sep,
             &actions,
             &quick_menu,
+            &library,
             &settings,
             &recovery,
             &check_updates,
@@ -217,6 +227,10 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => open_settings_detached(app),
+            "library" => {
+                let handle = app.clone();
+                std::thread::spawn(move || open_settings_window(&handle, true));
+            }
             id if id.starts_with("action-") => desktop::run(app, &id[7..]),
             id if id.starts_with("quick-") => quick_settings::handle(app, id),
             "check-updates" => updates::check_now(app),
@@ -271,26 +285,32 @@ fn debug_browser_args() -> Option<String> {
 /// It shares the WebView2 environment with the player window (same
 /// `data_directory` + browser args), which WebView2 requires for webviews
 /// with identical environment options.
-fn open_settings_window(app: &AppHandle) {
+fn open_settings_window(app: &AppHandle, library: bool) {
+    let page = if library {
+        "settings.html#library"
+    } else {
+        "settings.html"
+    };
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+        let _ = window.eval(if library {
+            "window.mirloLibrary?.(true)"
+        } else {
+            "window.mirloLibrary?.(false)"
+        });
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         return;
     }
-    let mut builder = WebviewWindowBuilder::new(
-        app,
-        SETTINGS_WINDOW,
-        WebviewUrl::App("settings.html".into()),
-    )
-    .title(if locale::settings_language() == "es" {
-        "Mirlo - Ajustes"
-    } else {
-        "Mirlo - Settings"
-    })
-    .inner_size(960.0, 700.0)
-    .min_inner_size(640.0, 480.0)
-    .background_color(tauri::window::Color(18, 18, 18, 255));
+    let mut builder = WebviewWindowBuilder::new(app, SETTINGS_WINDOW, WebviewUrl::App(page.into()))
+        .title(if locale::settings_language() == "es" {
+            "Mirlo - Ajustes"
+        } else {
+            "Mirlo - Settings"
+        })
+        .inner_size(960.0, 700.0)
+        .min_inner_size(640.0, 480.0)
+        .background_color(tauri::window::Color(18, 18, 18, 255));
 
     #[cfg(target_os = "windows")]
     {
@@ -309,7 +329,7 @@ fn open_settings_window(app: &AppHandle) {
             } else {
                 "tauri://localhost"
             };
-            match tauri::Url::parse(&format!("{base}/settings.html")) {
+            match tauri::Url::parse(&format!("{base}/{page}")) {
                 Ok(url) => {
                     if let Err(err) = window.navigate(url) {
                         log_error!("could not load the settings window: {err}");
@@ -327,7 +347,7 @@ fn open_settings_window(app: &AppHandle) {
 /// command/menu handler deadlocks and leaves the window on about:blank.
 fn open_settings_detached(app: &AppHandle) {
     let handle = app.clone();
-    std::thread::spawn(move || open_settings_window(&handle));
+    std::thread::spawn(move || open_settings_window(&handle, false));
 }
 
 /// WebView2 script dialogs (alert/confirm/prompt, and Chromium's reload
@@ -489,6 +509,9 @@ fn change_mode(app: &AppHandle, mode: &str, enabled: bool) -> Result<(), String>
                 let mut session = state.session.lock().map_err(|_| "session lock poisoned")?;
                 if session.discreet == enabled {
                     return Ok(());
+                }
+                if let Ok(mut library) = state.library.lock() {
+                    library.interrupt();
                 }
                 session.discreet = enabled;
                 if let Ok(mut player) = state.player.lock() {
@@ -855,9 +878,21 @@ fn report_player_state(
             obj.remove("section");
         }
     }
+    let mut notify_library = false;
     if let Ok(session) = state.session.lock() {
+        if let Ok(mut library) = state.library.lock() {
+            notify_library = library.report(&kind, &data, session.discreet);
+        }
         let snapshot = state.player.lock().ok().and_then(|mut player| {
             let refresh = player.tray_changed(&kind, &data);
+            notify_library |= !session.discreet
+                && (kind == "bridge-ready"
+                    || (playback::is_media_report(&kind)
+                        && player.current.as_ref().map_or(true, |old| {
+                            ["videoId", "title", "artist", "isAd", "ended"]
+                                .iter()
+                                .any(|k| old[*k] != data[*k])
+                        })));
             let snapshot = player
                 .report(&kind, data, enabled && !session.discreet)
                 .filter(|_| playback::save_due())
@@ -875,6 +910,11 @@ fn report_player_state(
         }
     }
 
+    if notify_library {
+        if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+            let _ = window.eval("window.dispatchEvent(new Event('mirlo:track'))");
+        }
+    }
     if kind == "bridge-ready" {
         let ready_at = std::time::Instant::now();
         if let Ok(mut last) = state.bridge_ready_at.lock() {
@@ -991,9 +1031,12 @@ fn restart_app(app: AppHandle) {
     app.restart();
 }
 
-/// Writes the final playback state (close/restart paths) when the
-/// "resume playback" option is enabled.
+/// Flush pending listens on close or restart, independently of the
+/// "resume playback" preference.
 fn save_playback(app_state: &AppState) {
+    if let Ok(mut library) = app_state.library.lock() {
+        library.flush();
+    }
     let (enabled, context, section) = app_state
         .config
         .lock()
@@ -1150,6 +1193,9 @@ pub fn run() {
                 session: Mutex::new(session),
                 config: Mutex::new(config.clone()),
                 startup_bindings: hotkeys::active_bindings(&config),
+                library: Mutex::new(library::Library::open(
+                    config::app_data_dir().join("music-library.json"),
+                )),
                 player: Mutex::new(playback::PlayerState::default()),
                 previous_session,
                 resume_target: Mutex::new(resume_target),
@@ -1172,7 +1218,7 @@ pub fn run() {
             // `mirlo.exe --settings` opens the settings window directly
             // (handy for testing and for shortcuts).
             if std::env::args().any(|arg| arg == "--settings") {
-                open_settings_window(&handle);
+                open_settings_window(&handle, false);
             }
 
             // Signed-release auto-update: silent check, prompts only when a
@@ -1190,6 +1236,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
+            library::manage_library,
             settings_archive::manage_settings,
             storage::manage_storage,
             open_music_link,

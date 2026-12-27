@@ -160,24 +160,57 @@
       .manager-changes li+li, .manager-usage+.manager-usage { border-top:1px solid var(--card-border); }
       .manager-usage strong, .manager-changes strong { text-align:right; font-variant-numeric:tabular-nums; }
       .manager-usage button { padding:5px 8px; }
+      html[data-library="true"] :is(#reload, #restart, #preferences) { display:none; }
+      #music { padding-top:16px; }
+      #music fieldset { border:0; min-width:0; margin:0; padding:0; }
+      #music summary { cursor:pointer; font-weight:600; }
+      #music details > .actions, #music .toolbar { margin:12px 0; }
+      #music .toolbar { gap:8px; }
+      #music .toolbar select, #music .actions select { width:auto; max-width:100%; }
+      #music .actions input[type=text], #music .toolbar input { flex:1; min-width:160px; }
+      #music button:focus-visible, #library-switch:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+      #music .music-line { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:12px 0; }
+      .music-line + .music-line { border-top:1px solid var(--card-border); }
+      .music-info { flex:1; min-width:min(250px,100%); overflow-wrap:anywhere; }
+      .music-info button { text-align:left; padding:0; border:0; font-weight:600; background:none; overflow-wrap:anywhere; }
+      #music .music-info button:hover { color:var(--accent); background:none; text-decoration:underline; }
+      .music-info small { font-variant-numeric:tabular-nums; }
+      #music .music-now { border-left:3px solid var(--accent); padding:12px 16px; }
+      #music .music-now .music-line { padding:4px 0; }
+      #music .music-now > small { color:var(--accent); }
+      #music .music-tabs { margin:20px 0 12px; }
+      #music .music-tabs button { font-size:14px; padding:7px 12px; }
+      #music .music-tabs button[aria-pressed=true] { background:#302618; }
+      #music .music-actions { gap:5px; }
+      #music .music-actions button { padding:5px 9px; }
+      #music .music-extra:not(:empty) { width:100%; }
+      #music .music-extra:empty { display:none; }
+      #music .music-edit { width:100%; background:var(--card); padding:10px; border-radius:6px; }
+      #music .music-collections { padding:8px 0; }
+      #music .music-collections label { overflow-wrap:anywhere; }
+      #music .music-empty { text-align:center; padding:24px; color:var(--muted); }
+      .music-page { justify-content:center; margin:12px 0; }
     </style>
     <script defer src="settings-i18n.js"></script>
     <script defer src="settings-controls.js"></script>
     <script defer src="equalizer.js"></script>
     <script defer src="theme-editor.js"></script>
     <script defer src="settings-manager.js"></script>
+    <script defer src="music-library.js"></script>
     <script defer src="settings.js"></script>
   </head>
   <body>
     <header>
       <div>
-        <h1 data-i18n="Mirlo — Settings">Mirlo — Settings</h1>
-        <p data-i18n="Your preferences, saved on this device.">Your preferences, saved on this device.</p>
+        <h1 id="settings-title" data-i18n="Mirlo — Settings">Mirlo — Settings</h1>
+        <p id="settings-subtitle" data-i18n="Your preferences, saved on this device.">Your preferences, saved on this device.</p>
       </div>
+      <button id="library-switch" disabled data-i18n="My library">My library</button>
       <button id="reload" class="primary" disabled data-i18n="Reload player">Reload player</button>
       <button id="restart" hidden data-i18n="Restart Mirlo">Restart Mirlo</button>
     </header>
-    <main>
+    <main id="music" hidden></main>
+    <main id="preferences">
       <div id="notice"></div>
       <div class="toolbar">
         <label class="field search">

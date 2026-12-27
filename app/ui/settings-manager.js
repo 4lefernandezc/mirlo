@@ -261,7 +261,7 @@ window.renderSettingsManager = function ({node, t, row, status, run, categories,
       for (const [key,title] of [
         ['total','Total measured'],['cache','Player cache'],['temporary','Temporary files'],
         ['logs','Diagnostic logs'],['settings','Settings'],['library','Settings profiles and backups'],
-        ['other','Other data'],['lyricOffsets','Song timing adjustments'],['lyricChoices','Saved lyric versions'],
+        ['music','My library'],['other','Other data'],['lyricOffsets','Song timing adjustments'],['lyricChoices','Saved lyric versions'],
       ]) {
         const label = t(title);
         const amount = key==='lyricChoices' ? t('Player storage') : key==='lyricOffsets' ? String(info.offsets) : size(info[key]);

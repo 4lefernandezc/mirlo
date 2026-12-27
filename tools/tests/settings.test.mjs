@@ -43,7 +43,7 @@ test('runtime and timer controls stay local to the Settings window', () => {
   const player = permissions('main');
   const settings = permissions('settings');
   assert.deepEqual(player, ['allow-get-player-config','allow-set-plugin-config','allow-lyrics-timing','allow-report-player-state','allow-open-settings']);
-  for (const cmd of ['get-config', 'manage-settings', 'manage-storage', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
+  for (const cmd of ['get-config', 'manage-settings', 'manage-storage', 'manage-library', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
     assert.ok(settings.includes(`allow-${cmd}`));
     assert.ok(!player.includes(`allow-${cmd}`));
   }
@@ -88,7 +88,7 @@ const descendants = (root) => [root, ...root.children.flatMap(descendants)];
 async function load(language = 'es', runtime = { windows: true, restartPending: false }) {
   const root = new Element('html');
   const ids = {};
-  for (const id of ['reload', 'restart', 'notice', 'status', 'search', 'category', 'enabled-only', 'groups', 'empty']) {
+  for (const id of ['reload', 'restart', 'notice', 'status', 'search', 'category', 'enabled-only', 'groups', 'empty', 'music', 'library-switch', 'settings-title', 'settings-subtitle']) {
     ids[id] = root.appendChild(new Element('div'));
     ids[id].id = id;
   }
@@ -104,9 +104,12 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
       } else target[key] = value;
     }
   }
-  const window = { location:{reload(){backend.reloaded=true;}}, addEventListener(name, fn) { this['on' + name] = fn; }, __TAURI_INTERNALS__: { async invoke(cmd, args) {
+  const window = { location:{reload(){backend.reloaded=true;}}, addEventListener(name, fn) {
+    const first=this['on'+name];
+    this['on'+name]=first ? (...args)=>Promise.all([first(...args),fn(...args)]) : fn;
+  }, __TAURI_INTERNALS__: { async invoke(cmd, args) {
     backend.calls.push({ cmd, args: args && copy(args) });
-    if (cmd === 'manage_settings' || cmd === 'manage_storage') return backend.manage(cmd,copy(args));
+    if (cmd === 'manage_settings' || cmd === 'manage_storage' || cmd === 'manage_library') return backend.manage(cmd,copy(args));
     if (cmd === 'get_settings_locale') return language;
     if (cmd === 'get_settings_runtime') return copy(runtime);
     if (cmd === 'get_plugin_manifest') return copy(manifest);
@@ -174,6 +177,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
   vm.runInContext(ui('equalizer.js'), context);
   vm.runInContext(ui('theme-editor.js'), context);
   vm.runInContext(ui('settings-manager.js'), context);
+  vm.runInContext(ui('music-library.js'), context);
   vm.runInContext(ui('settings.js'), context);
   await flush();
   const plugin = (id) => descendants(root).find((node) => node.dataset.plugin === id);
@@ -837,7 +841,7 @@ test('storage scans on demand, asks before cleanup and passes only the selected 
   backend.manage=(cmd,args)=>{
     assert.equal(cmd,'manage_storage');
     requested.push(args);
-    return {total:2048,cache:1024,temporary:0,logs:5,settings:900,library:119,other:0,offsets:4,
+    return {total:2048,cache:1024,temporary:0,logs:5,settings:900,library:119,music:0,other:0,offsets:4,
       extensions:[{id:'precise-volume',bytes:91}]};
   };
   el('settings-storage').open=true;
@@ -851,4 +855,146 @@ test('storage scans on demand, asks before cleanup and passes only the selected 
   assert.deepEqual(requested,[{action:'inspect'}]);
   await el('storage-confirm-ok').fire('click');
   assert.deepEqual(requested,[{action:'inspect'},{action:'cache'}]);
+});
+
+
+function sampleLibrary() {
+  const current={
+    item:{link:'https://music.youtube.com/watch?v=abcdefghijk',title:'Safe <b>title</b>',artist:'Test',kind:'track'},
+    favorite:false,later:false,saved:false,collections:null,plays:2,listen:null,
+  };
+  return {current,collections:['Travel'],history:1,recording:false,days:30,discreet:false,
+    page:0,pages:0,total:0,entries:[]};
+}
+
+test('library stays local and lazy, marks the current item, opens official links and hides discreet playback',async()=>{
+  const {backend,document,window}=await load();
+  const el=id=>document.getElementById(id);
+  const music=el('music');
+  const fixture=sampleLibrary();
+  const requests=[];
+  backend.manage=(cmd,{request})=>{
+    assert.equal(cmd,'manage_library');
+    requests.push(request);
+    if (request.action==='mark') {
+      fixture.current.favorite=request.enabled;
+      fixture.entries=[{...fixture.current,saved:true}];
+      fixture.total=1;
+    }
+    return copy(fixture);
+  };
+  assert.ok(music.hidden);
+  assert.ok(!backend.calls.some(c=>c.cmd==='manage_library'));
+  await el('library-switch').fire('click');
+  assert.equal(el('settings-title').textContent,'Mi biblioteca');
+  assert.ok(music.textContent.includes('Safe <b>title</b>'));
+  const favorite=descendants(music).find(n=>n.textContent==='☆ Favorito');
+  await favorite.fire('click');
+  assert.deepEqual(requests.at(-1),{action:'mark',mark:'favorite',enabled:true,link:fixture.current.item.link});
+  const open=descendants(music).find(n=>n.tagName==='button' && n.textContent===fixture.current.item.title);
+  await open.fire('click');
+  assert.equal(backend.opened,fixture.current.item.link);
+  fixture.current=null;
+  fixture.discreet=true;
+  await window['onmirlo:quick-settings']();
+  assert.match(music.textContent,/Sesión discreta/);
+  assert.equal(descendants(music).filter(n=>n.textContent==='★ Favorito').length,1);
+  await el('library-switch').fire('click');
+  const count=requests.length;
+  await window['onmirlo:track']();
+  assert.equal(requests.length,count);
+  assert.ok(music.hidden);
+});
+
+test('library manages collections, saved references, filters and paging through narrow requests',async()=>{
+  const {backend,document}=await load('en');
+  const el=id=>document.getElementById(id);
+  const click=id=>el(id).fire('click');
+  const fixture=sampleLibrary();
+  const calls=[];
+  backend.manage=(_,args)=>{
+    calls.push(args);
+    if (args.request.action==='create') fixture.collections.push(args.request.name);
+    return {...copy(fixture),page:args.query.page,pages:2,total:30};
+  };
+  await click('library-switch');
+  el('music-save-link').value=' https://music.youtube.com/browse/abc ';
+  el('music-title').value='Example';
+  el('music-kind').value='album';
+  await click('music-add');
+  assert.deepEqual(calls.at(-1).request,{action:'save',link:'https://music.youtube.com/browse/abc',title:'Example',artist:'',kind:'album'});
+  el('music-name').value='Late night';
+  await click('music-create');
+  assert.equal(calls.at(-1).query.view,'collection:Late night');
+  const menu=descendants(el('music')).find(n=>n.tagName==='button' && n.textContent==='Manage');
+  await menu.fire('click');
+  const box=descendants(el('music')).find(n=>n.type==='checkbox' && n.id!=='music-record');
+  box.checked=true;
+  await box.fire('change');
+  assert.equal(calls.at(-1).request.mark,'collection:Travel');
+  await click('music-remove');
+  assert.notEqual(calls.at(-1).request.action,'removeCollection');
+  await click('music-confirm');
+  assert.deepEqual(calls.at(-1).request,{action:'removeCollection',name:'Late night'});
+  await click('music-favorite');
+  el('music-search').value='song';
+  await el('music-search').fire('input');
+  el('music-filter').value='track';
+  await el('music-filter').fire('change');
+  await click('music-next');
+  assert.deepEqual(calls.at(-1).query,{view:'favorite',filter:'track',page:1,search:'song'});
+});
+
+test('history asks before destructive actions, supports individual deletion and rolls back failed recording edits',async()=>{
+  const {backend,document}=await load('en');
+  const el=id=>document.getElementById(id);
+  const click=id=>el(id).fire('click');
+  const fixture=sampleLibrary();
+  const requests=[];
+  backend.manage=(_,args)=>{
+    requests.push(args.request);
+    if (args.request.action==='recording') throw 'Could not save the local library.';
+    if (args.request.action==='retention') fixture.days=args.request.days;
+    const entry={...fixture.current,listen:{id:7,started:1000,milliseconds:92000,outcome:'skipped'}};
+    return {...fixture,current:null,entries:[entry],total:1};
+  };
+  await click('library-switch');
+  await click('music-history');
+  assert.match(el('music').textContent,/1:32 · Skipped · 2 plays/);
+  el('music-record').checked=true;
+  await el('music-record').fire('change');
+  assert.equal(el('music-record').checked,false);
+  assert.match(el('status').textContent,/Could not save/);
+  el('music-days').value='7';
+  await el('music-days').fire('change');
+  assert.equal(el('music-days').value,'30');
+  await click('music-confirm');
+  assert.deepEqual(requests.at(-1),{action:'retention',days:7});
+  for (const label of ['Manage','Delete listen']) {
+    await descendants(el('music')).find(n=>n.tagName==='button' && n.textContent===label).fire('click');
+  }
+  await click('music-confirm');
+  assert.deepEqual(requests.at(-1),{action:'deleteListen',id:7});
+  await click('music-clear');
+  assert.equal(requests.at(-1).action,'deleteListen');
+  await click('music-confirm');
+  assert.deepEqual(requests.at(-1),{action:'clearHistory'});
+});
+
+test('a delayed library query cannot replace newer results',async()=>{
+  const {backend,document}=await load('en');
+  const el=id=>document.getElementById(id);
+  let resolve;
+  backend.manage=(_,args)=>{
+    if (args.query.search==='old') return new Promise(r=>{resolve=r;});
+    return sampleLibrary();
+  };
+  await el('library-switch').fire('click');
+  el('music-search').value='old';
+  const old=el('music-search').fire('input');
+  el('music-search').value='new';
+  await el('music-search').fire('input');
+  resolve({...sampleLibrary(),discreet:true});
+  await old;
+  assert.ok(!el('music').textContent.includes('Discreet session.'));
 });

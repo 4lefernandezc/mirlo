@@ -6,6 +6,13 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ### Added
 
+- Open My library from Settings or the tray. Save tracks, albums, artists
+  and playlists, mark local favorites, save items for later and organize
+  collections. Open saved links in the official YouTube Music player.
+- Opt into local listening history with search, playback counts, estimated
+  listening time and filters for partial, finished or skipped tracks.
+  Choose a retention period or remove individual listens or all history.
+  Recording pauses during discreet sessions.
 - Export preferences as JSON, review changes and import selected categories.
   Mirlo saves the previous settings before applying a file, profile or backup.
 - Keep up to 16 local settings profiles and ten recent restore points.

@@ -8,6 +8,7 @@ fn main() {
             "get_config",
             "manage_settings",
             "manage_storage",
+            "manage_library",
             "open_music_link",
             "restore_session",
             "get_player_config",

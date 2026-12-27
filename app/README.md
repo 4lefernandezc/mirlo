@@ -12,6 +12,7 @@ app/
     src/lib.rs              Windows, commands, hotkeys, tray, single instance
     src/config.rs           JSON settings and field-patch validation
     src/settings_archive.rs Settings exchange, profiles and restore points
+    src/library.rs          Saved music references and opt-in history
     src/storage.rs          On-demand local inventory and cleanup
     src/data_root.rs        Installed/portable data-root resolution
     src/bridge.js           Player bridge and extension host
@@ -266,7 +267,9 @@ node --test tools/tests/*.test.mjs
 On Windows with Mirlo closed, run `./tools/tests/settings-profile.test.ps1`
 after a debug build. It uses Node 24 and WebView2's local debug port with
 a temporary profile. It checks the Settings UI, backup, restore, cache,
-log cleanup and recovery mode. To test alongside an installed instance,
+log cleanup and recovery mode. It also exercises local favorites, collection
+membership, history deletion and reloading saved links with a synthetic
+listen. To test alongside an installed instance,
 build a separate debug identity once in PowerShell:
 
 ```powershell

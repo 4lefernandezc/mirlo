@@ -11,6 +11,11 @@ Current version: **0.1.14** (Windows and Linux).
 
 Unreleased changes on the stable codebase
 
+- The lyrics panel offers manual LRCLib search, a per-track selection,
+  temporary UTF-8 LRC/TXT import and fullscreen with a window fallback.
+  Retain only track and provider IDs for up to 256 manual choices in the
+  player origin. Discreet sessions allow files without LRCLib or choice
+  storage. Invalidate pending selections on track, panel and mode changes.
 - `activity.rs` delivers optional desktop lock, sleep and Windows output
   events. The bridge resumes only its own pause on the same active media
   once all holds have cleared. Linux output monitoring uses devicechange.

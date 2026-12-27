@@ -59,7 +59,16 @@ window.__TAURI_INTERNALS__ = {
   const body = document.getElementById('mirlo-lyrics-body');
   check(body.textContent.includes('sesión discreta') && getComputedStyle(body).fontSize === '16px',
         'localized discreet lyrics panel');
-  check(document.querySelectorAll('.mirlo-lyrics-controls button:disabled').length === 3, 'disabled timing controls');
+  check(document.querySelectorAll('.mirlo-lyrics-timing button:disabled').length === 3, 'disabled timing controls');
+  check(lyrics.searchButton.disabled && !lyrics.fileButton.disabled, 'private source controls');
+  await lyrics.importLyrics(new File(['[00:01.25]Sample'], 'test.lrc'), 'dummy', lyrics.selectionRevision);
+  check(body.querySelector('.mirlo-lyrics-line:last-child')?.dataset.time === '1250', 'private LRC');
+  await lyrics.importLyrics(new File(['<b>text</b>'], 'test.txt'), 'dummy', lyrics.selectionRevision);
+  check(body.textContent === '<b>text</b>' && !body.querySelector('b'), 'plain file is text');
+  lyrics.wideButton.click();
+  check(lyrics.panel.classList.contains('mirlo-lyrics-wide') && getComputedStyle(body).textAlign === 'center', 'expanded view');
+  document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
+  check(!lyrics.panel.classList.contains('mirlo-lyrics-wide'), 'exit expanded view');
   lyrics.button.click();
   check(host.isDiscreet() && !requests, 'discreet startup');
   const alert = document.querySelector('[role="alert"]');
@@ -71,6 +80,26 @@ window.__TAURI_INTERNALS__ = {
   check(!lyrics.nativeObserver && !lyrics.searchCache.size, 'idle cleanup');
   window.__mirlo.setIdle(false);
   check(lyrics.nativeObserver && !requests, 'private wake');
+  const player = document.getElementById('movie_player');
+  player.getPlayerResponse = () => ({videoDetails:{videoId:'dummy',title:'Title',author:'Artist',lengthSeconds:123}});
+  window.fetch = async url => ({ok:true,json:async() => url.includes('track_name=Corrected')
+    ? [{id:42,trackName:'Corrected',artistName:'Artist',albumName:'Live',duration:123,syncedLyrics:'[00:02.25]Sample'}] : []});
+  window.__mirlo.setDiscreet(false);
+  lyrics.button.click();
+  lyrics.searchButton.click();
+  const fields = lyrics.picker.querySelectorAll('input');
+  check(fields[0].value === 'Title' && fields[1].value === 'Artist', 'prefilled metadata');
+  fields[0].value = 'Corrected';
+  lyrics.picker.querySelector('button').click();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const match = lyrics.picker.querySelector(':scope > div > button');
+  check(match?.textContent.includes('Live · 2:03 · Sincronizada'), 'manual results ' + lyrics.picker.textContent + ' / ' + lyrics.notice.textContent + ' / ' + lyrics.state);
+  match.click();
+  check(lyrics.picker.hidden && body.textContent === 'Sample', 'manual choice');
+  lyrics.autoButton.click();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  check(lyrics.state === 'notfound' && !body.querySelector('.mirlo-lyrics-line'), 'automatic selection');
+  lyrics.button.click();
   await host.enable('album-actions');
   for (const approve of [false, true]) {
     const result = host.get('album-actions').confirmChanges('Test', true);

@@ -228,6 +228,28 @@ Mirlo looks up lyrics automatically and can prefetch the next song. Choose
 **Look up lyrics only when the Mirlo panel is open** to disable prefetching
 and restrict queries to the open panel.
 
+Open the Mirlo lyrics panel from the player or tray.
+
+- Choose **Search**, correct the title and optionally the artist, then
+  press **Enter** or **Search LRCLib**. Compare album, duration, timing
+  and record ID. Selecting a result remembers it for this track. Mirlo
+  falls back to the usual search if the version becomes unavailable.
+  **Automatic** clears the choice for this song and reloads lyrics.
+- **Import** opens a UTF-8 `.lrc` or `.txt` file up to 256 KiB for the
+  current track. Timed LRC lines support highlighting and seeking. TXT
+  displays as plain text. File contents appear in the player page and
+  Mirlo does not send them to LRCLib or save a copy. Imports also work
+  in discreet sessions. Changing tracks, entering idle, switching privacy
+  modes or closing an on-demand panel releases the import.
+- **Full screen** enlarges and centers the lyrics. If the WebView cannot
+  enter fullscreen, the panel fills the window. Use **Exit** or **Esc**
+  to return to the panel.
+
+The player profile stores up to 256 manual choices as pairs of YouTube
+Music and LRCLib IDs in the site's local storage, shared with the page.
+Clearing site data removes them. If storage is unavailable, a selection
+only applies temporarily. Discreet sessions skip this storage and LRCLib.
+
 In the panel, **−0.25** shows lyrics earlier and **+0.25** shows them later.
 The correction also applies when you click a line to seek. Mirlo remembers
 up to 1,000 song adjustments locally, within ±30 seconds per track. **Reset**

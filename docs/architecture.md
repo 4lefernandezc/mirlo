@@ -237,6 +237,17 @@ Timed lyrics replace compatible native Lyrics descriptions and also appear in
 an overlay, with highlight/scroll/click-to-seek and reduced-motion support.
 Unavailable timed lyrics fall back to native/plain text.
 
+Manual lookups share the same cache, including LRCLib record lookups by
+positive integer ID. The chooser retains at most 100 matches within a
+262,144-code-unit text budget. The player origin's local storage holds
+up to 256 video ID / LRCLib ID pairs separately from native timing data.
+Extension reset does not erase site storage. Discreet sessions bypass both
+the network and choice storage. A file input reads only selected LRC/TXT
+files (256 KiB maximum) into the page, with no native file access. The LRC
+parser caps timestamp expansion at 4,096 entries and 262,144 code units.
+Selection revisions discard late search and file results. Manual choices
+invalidate automatic requests without cancelling same-track timing reads.
+
 ## Platform integrations
 
 | Integration | Windows | Linux |

@@ -6,6 +6,13 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ### Added
 
+- Search LRCLib by corrected title and artist, compare versions and
+  remember a selection for each song. Return to automatic matching from
+  the lyrics panel.
+- Open temporary local LRC and TXT files, including in discreet sessions.
+  Expand lyrics to full screen or the available window. LRC timing now
+  handles fractional seconds, whole seconds and repeated timestamps.
+
 - Optional smart pause for desktop lock, suspend and audio output changes.
   Resume is independently configurable for each cause and limited to the
   media Mirlo paused.

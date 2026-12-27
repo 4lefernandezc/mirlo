@@ -195,7 +195,7 @@ on Linux require X11; desktop media keys use MPRIS independently.
 | SponsorBlock | Off | Skip matching segments from the configured service |
 | Album actions | Off | Confirms rating changes for loaded tracks in compatible lists |
 | Synced lyrics | On | LRCLib timed lyrics, highlighting and click-to-seek |
-| Custom theme | Native/no-op | Preset palettes and custom CSS; no enable toggle |
+| Custom theme | Native/no-op | [Visual editor, JSON exchange, cleanup and CSS](themes.md) |
 | Settings button | On | Open Settings from the player |
 
 Use the arrow keys, Home or End in the quality and caption menus. Enter and

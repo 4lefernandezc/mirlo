@@ -51,6 +51,9 @@ fn option_matches(option: &Value, path: &[&str], value: &Value) -> bool {
             option["step"].as_f64().unwrap(),
         ),
         Some("textarea") => value.as_str().is_some_and(|s| s.len() <= 128 * 1024),
+        Some("string") if path == ["accent"] => value.as_str().is_some_and(|s| {
+            s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        }),
         Some("string") if path == ["apiURL"] => value.as_str().is_some_and(|s| {
             s.len() <= 2048
                 && tauri::Url::parse(s).is_ok_and(|url| {
@@ -135,6 +138,26 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use serde_json::json;
+    #[test]
+    fn visual_options_are_bounded_and_local() {
+        let valid = json!({"preset":"light","accent":"#00Fa10","useAccent":true,
+            "radius":-1,"blur":24,"transparency":80,"density":"compact",
+            "textScale":105,"hideGuide":true});
+        assert!(validate("user-theme", &valid, false).is_ok());
+        assert!(validate("user-theme", &valid, true).is_err());
+        for invalid in [
+            json!({"accent":"#ABCDEF;"}),
+            json!({"accent":"#zzzzzz"}),
+            json!({"blur":25}),
+            json!({"textScale":102}),
+            json!({"radius":-2}),
+            json!({"hideRelated":1}),
+            json!({"density":"invalid"}),
+        ] {
+            assert!(validate("user-theme", &invalid, false).is_err());
+        }
+    }
+
     #[test]
     fn renderer_writes_are_narrow_and_resets_are_local() {
         let mut config = Config::default()

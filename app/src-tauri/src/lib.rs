@@ -1,4 +1,7 @@
 //! Mirlo application shell.
+
+// The Settings manifest expands all extension options in a single serde_json macro.
+#![recursion_limit = "256"]
 //!
 //! Owns the main window (which loads the official YouTube Music player), the
 //! injected bridge, the settings store, global hotkeys, single-instance

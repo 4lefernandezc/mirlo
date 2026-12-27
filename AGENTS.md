@@ -11,6 +11,10 @@ Current version: **0.1.14** (Windows and Linux).
 
 Unreleased changes on the stable codebase
 
+- The visual editor in `app/ui/theme-editor.js` previews typed theme
+  fields locally. JSON exchange excludes CSS and cleanup switches.
+  `user-theme` emits static CSS and keeps all visual changes opt-in.
+  Keep native album colors and the existing video controls independent.
 - The lyrics panel offers manual LRCLib search, a per-track selection,
   temporary UTF-8 LRC/TXT import and fullscreen with a window fallback.
   Retain only track and provider IDs for up to 256 manual choices in the

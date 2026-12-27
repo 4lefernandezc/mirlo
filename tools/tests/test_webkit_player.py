@@ -100,6 +100,49 @@ window.__TAURI_INTERNALS__ = {
   await new Promise(resolve => setTimeout(resolve, 50));
   check(lyrics.state === 'notfound' && !body.querySelector('.mirlo-lyrics-line'), 'automatic selection');
   lyrics.button.click();
+  await host.enable('user-theme');
+  const theme = host.get('user-theme');
+  const fixture = document.createElement('div');
+  document.body.appendChild(fixture);
+  function part(tag, parent = fixture, id = '') {
+    const item = document.createElement(tag);
+    item.id = id;
+    parent.appendChild(item);
+    return item;
+  }
+  const home = part('ytmusic-browse-response');
+  home.setAttribute('page-type','MUSIC_PAGE_TYPE_HOME');
+  const sidebar = part('ytmusic-app-layout');
+  const explore = part('ytmusic-guide-entry-renderer');
+  part('a', explore).setAttribute('href','/explore');
+  const samples = part('ytmusic-guide-entry-renderer');
+  part('a', samples).setAttribute('href','/samples');
+  const bar = part('ytmusic-player-bar');
+  const tabs = part('div',part('ytmusic-player-page'),'tabs');
+  const queue = part('tp-yt-paper-tab',tabs);
+  part('tp-yt-paper-tab',tabs);
+  const targets = {
+    hideRecommendations:part('ytmusic-carousel-shelf-renderer',home),
+    hidePromotions:part('ytmusic-mealbar-promo-renderer'),
+    hideExplore:explore, hideSamples:samples, hideCast:part('ytmusic-cast-button'),
+    hideRatings:part('ytmusic-like-button-renderer',bar),
+    hideRelated:part('tp-yt-paper-tab',tabs),
+    hideGuide:part('div',sidebar,'mini-guide'),
+  };
+  const other = part('ytmusic-carousel-shelf-renderer');
+  const visible = element => getComputedStyle(element).display !== 'none';
+  for (const key of Object.keys(targets)) {
+    theme.onConfigChange({...theme.defaults,[key]:true});
+    for (const [name,item] of Object.entries(targets)) check(visible(item) === (name !== key), key + ' vs ' + name);
+    check(visible(queue) && visible(other) && visible(bar), 'unrelated player controls');
+  }
+  theme.onConfigChange({...theme.defaults,preset:'light',radius:13,blur:4,transparency:40,textScale:110});
+  check(getComputedStyle(document.documentElement).fontSize === '11px', 'theme text scale');
+  check(getComputedStyle(part('ytmusic-thumbnail-renderer')).borderRadius === '13px', 'theme radius');
+  check(getComputedStyle(bar).backgroundColor.includes('0.6'), 'theme transparency ' + getComputedStyle(bar).backgroundColor);
+  theme.onConfigChange(theme.defaults);
+  check(Object.values(targets).every(visible), 'cleanup reset');
+  fixture.remove();
   await host.enable('album-actions');
   for (const approve of [false, true]) {
     const result = host.get('album-actions').confirmChanges('Test', true);

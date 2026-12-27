@@ -123,10 +123,30 @@
         font-size: 13px;
       }
       footer[data-error="true"] { color: #ffb4ab; }
+      .theme-preview {
+        padding:18px; border-radius:10px; border:1px solid var(--card-border); color:var(--ink);
+        background:radial-gradient(ellipse at 18% 0%, #608bd690, transparent 55%), var(--base);
+      }
+      .theme-bar {
+        display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:16px; align-items:center;
+        padding:var(--space) 16px; background:var(--surface); border-radius:var(--corners);
+        -webkit-backdrop-filter:blur(var(--blur)); backdrop-filter:blur(var(--blur));
+      }
+      .theme-cover {
+        display:grid; place-items:center; width:58px; height:58px; border-radius:var(--corners);
+        background:linear-gradient(135deg,#88cef6,#3a548e 55%,#102038); color:white; font-size:28px;
+      }
+      .theme-bar strong { display:block; font-size:1.16em; }
+      .theme-bar small { color:inherit; opacity:.8; }
+      .theme-track { height:4px; border-radius:4px; margin-top:7px; background:linear-gradient(to right,var(--tint) 38%,#8886 38%); }
+      .theme-exchange summary { cursor:pointer; font-weight:600; }
+      .theme-exchange textarea { width:100%; margin:10px 0; }
+      input[type=color] { width:100%; height:36px; cursor:pointer; border:1px solid var(--card-border); border-radius:6px; background:var(--bg); }
     </style>
     <script defer src="settings-i18n.js"></script>
     <script defer src="settings-controls.js"></script>
     <script defer src="equalizer.js"></script>
+    <script defer src="theme-editor.js"></script>
     <script defer src="settings.js"></script>
   </head>
   <body>

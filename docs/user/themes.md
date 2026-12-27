@@ -1,25 +1,60 @@
 # Custom themes
 
-Mirlo can restyle the player with a preset palette or with your own CSS.
-Both live in **Settings → Custom theme**. The plugin ships enabled but does
-nothing until you pick a palette or write CSS, and changes apply with the
-**Reload player** button.
+Open **Settings → Appearance → Custom theme**. The sample updates as you
+edit. **Reload player** applies the saved settings to YouTube Music.
+The default configuration leaves the page unchanged.
 
 ## Palettes
 
 | Palette | Look |
 | --- | --- |
 | `native` | YouTube Music's own colors (default, no overrides) |
+| `light` | light surfaces and dark text |
+| `dark` | neutral charcoal surfaces |
 | `midnight` | dark blue-black surfaces |
 | `amoled` | pure black, for OLED screens |
 | `warm` | brown-black surfaces |
 | `forest` | green-black surfaces |
 
-Presets assume YouTube Music is using its **dark** theme. They set CSS
-variables defined by the player; upstream changes can affect their appearance.
+These palettes override the player's CSS variables. Some widgets use fixed
+colors and may retain dark styling, particularly in the light palette.
 A preset also removes the per-track hero image/gradient at the top of the
 page (the one whose colors follow the current song) and its visible seam
 against the page background; `native` leaves that behavior untouched.
+
+## Visual editor
+
+- Enable **Custom accent** and choose a color for supported progress
+  controls and the active lyric. Check contrast against your chosen palette.
+- Set corner radius from 0 to 32 px for thumbnails and the lyrics panel.
+  Use −1 for the original corners.
+- Set bar transparency from 0 to 80%. Blur (0–24 px) is most visible
+  through translucent bars and can increase graphics work. Both default to zero.
+- Text size (80–130%) scales the player's root-relative text and layout.
+  Density adjusts list spacing independently. Fixed-size items may be unaffected.
+- For a dynamic theme, choose **Native**, then **Album colors** and enable
+  the album color extension. Adjust the mix there. The preview uses sample
+  artwork colors and excludes custom CSS.
+- **Video preferences** opens the existing video toggle controls. Prefer
+  audio when available or hide the player visually. Hiding the video does
+  not guarantee an audio-only stream.
+
+## Sharing a visual theme
+
+Expand **Theme exchange**, choose **Export JSON** and copy the selected
+text. Paste it into the same field on another installation and choose
+**Import JSON**. Mirlo validates the complete set of visual fields and
+saves them together. The exchange leaves your custom CSS, interface cleanup,
+album colors and video settings alone.
+
+## Interface cleanup
+
+Choose individual switches to hide home recommendation carousels, promotional
+banners, Explore, Samples, Cast, player ratings, the Related tab or the side
+navigation. All start off. These switches only affect visibility and do not
+block ads or change account preferences. YouTube Music can change the markup
+that the switches depend on. To undo one, clear it and reload the player.
+Resetting the entire extension also removes your saved custom CSS.
 
 ## Your own CSS
 
@@ -48,7 +83,7 @@ names, so those themes can break after an update.
 
 ## Sharing and limits
 
-- A theme is just text: copy the *Custom CSS* content to share it.
+- Share custom CSS separately by copying the text in *Custom CSS*.
 - `@import` and remote `url(...)` are filtered before applying CSS. This is
   best effort, not a security sanitizer or a guarantee against remote loads:
   read themes you copy from strangers.

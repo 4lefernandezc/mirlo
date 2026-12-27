@@ -66,6 +66,7 @@ class Element {
   setAttribute(key, value) { this[key] = value; }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   focus() { this.focused = true; }
+  select() { this.selected = true; }
   querySelector(selector) {
     const path = selector.match(/data-path="([^"]+)"/)?.[1];
     return path && descendants(this).find(node => node.dataset.path === path);
@@ -170,6 +171,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
   vm.runInContext(ui('settings-i18n.js'), context);
   vm.runInContext(ui('settings-controls.js'), context);
   vm.runInContext(ui('equalizer.js'), context);
+  vm.runInContext(ui('theme-editor.js'), context);
   vm.runInContext(ui('settings.js'), context);
   await flush();
   const plugin = (id) => descendants(root).find((node) => node.dataset.plugin === id);
@@ -642,4 +644,102 @@ test('tray quick actions refresh an open window without touching unrelated prefe
   assert.equal(document.getElementById('reduce_background_usage').checked,false);
   assert.match(document.getElementById('timer-countdown').textContent,/^(15:00|14:59)$/);
   assert.ok(!backend.calls.some(c=>c.cmd==='patch_settings'));
+});
+
+test('theme preview follows edits, failed saves, reset and a single validated import',async()=>{
+  const {document,control,backend}=await load('es');
+  const el=id=>document.getElementById(id);
+  const option=key=>control('user-theme',key);
+  const preview=()=>el('theme-preview').style;
+  assert.equal(option('accent').type,'color');
+  assert.match(preview(),/#030303/);
+  option('preset').value='light';
+  await option('preset').fire('input');
+  assert.match(preview(),/#f5f6fa/);
+  assert.ok(!backend.config.plugins['user-theme']);
+  backend.failNext=true;
+  await option('preset').fire('change');
+  assert.match(preview(),/#030303/);
+  option('hideRelated').checked=true;
+  await option('hideRelated').fire('change');
+  option('customCss').value='body { color: blue; }';
+  await option('customCss').fire('change');
+  await el('theme-export').fire('click');
+  const box=el('theme-json');
+  const data=JSON.parse(box.value);
+  assert.ok(box.selected);
+  assert.equal(data.theme.hideRelated,undefined);
+  assert.equal(data.theme.customCss,undefined);
+  Object.assign(data.theme,{preset:'dark',useAccent:true,accent:'#aaccee',blur:8,radius:12,density:'compact'});
+  box.value=JSON.stringify(data);
+  const before=backend.calls.length;
+  await el('theme-import').fire('click');
+  assert.equal(backend.calls.length,before+1);
+  assert.deepEqual(backend.calls.at(-1).args.patch,{plugins:{'user-theme':data.theme}});
+  assert.equal(backend.config.plugins['user-theme'].hideRelated,true);
+  assert.equal(option('customCss').value,'body { color: blue; }');
+  assert.match(preview(),/#aaccee/);
+  assert.match(preview(),/--blur:8px/);
+  assert.equal(option('preset').value,'dark');
+  await el('confirm-reset-user-theme').fire('click');
+  assert.match(preview(),/#030303/);
+  assert.equal(option('hideRelated').checked,false);
+});
+
+test('theme exchange rejects malformed, incomplete or extended JSON before saving',async()=>{
+  const {document,backend}=await load('es');
+  const el=id=>document.getElementById(id);
+  await el('theme-export').fire('click');
+  const box=el('theme-json');
+  const data=JSON.parse(box.value);
+  const calls=backend.calls.length;
+  for (const invalid of ['{','null','{}',JSON.stringify({...data,format:'wrong'}),
+    ...[{accent:'red'}, {useAccent:1}, {textScale:101}, {blur:25}, {density:'other'},
+      {hideCast:true}, {preset:'unknown'}, {customCss:'*{}'}, {radius:null}]
+      .map(extra=>JSON.stringify({...data,theme:{...data.theme,...extra}}))]) {
+    box.value=invalid;
+    await el('theme-import').fire('click');
+    assert.match(el('status').textContent,/Tema no válido/);
+  }
+  assert.equal(backend.calls.length,calls);
+  box.value=JSON.stringify({...data,theme:{...data.theme,preset:'light'}});
+  backend.failNext=true;
+  await el('theme-import').fire('click');
+  assert.match(el('theme-preview').style,/#030303/);
+  assert.ok(!backend.config.plugins['user-theme']);
+});
+
+test('every preview palette matches the player and dynamic colors follow the album switch',async()=>{
+  const {document,control}=await load('en');
+  const preview=()=>document.getElementById('theme-preview').style;
+  const palette=control('user-theme','preset');
+  const options=manifest.find(p=>p.id==='user-theme').options;
+  const source=readFileSync(new URL('../../app/src-tauri/plugins/user-theme.js',import.meta.url),'utf8');
+  let renderer;
+  const sheets=[];
+  vm.runInNewContext(source,{
+    window:{},document:{adoptedStyleSheets:sheets},
+    CSSStyleSheet:class {replaceSync(css){sheets.push(css);}},
+    __MIRLO_PLUGINS__:{register(_,plugin){renderer=plugin;}},
+  });
+  for(const preset of options.find(o=>o.path[0]==='preset').choices) {
+    if(preset==='native') continue;
+    palette.value=preset;
+    await palette.fire('input');
+    renderer.onConfigChange({...renderer.defaults,preset});
+    const css=sheets.at(-1);
+    for(const prop of ['base-background','raised-background','text-primary']) {
+      const value=css.match(new RegExp('--yt-spec-'+prop+': (#[a-f0-9]+)'))[1];
+      assert.ok(preview().includes(value),preset+' '+prop);
+    }
+  }
+  const toggle=control('album-color-theme');
+  toggle.checked=true;
+  await toggle.fire('change');
+  assert.ok(!preview().includes('#345287'));
+  palette.value='native';
+  await palette.fire('change');
+  assert.match(preview(),/#345287 50%/);
+  await document.getElementById('confirm-reset-album-color-theme').fire('click');
+  assert.ok(!preview().includes('#345287'));
 });

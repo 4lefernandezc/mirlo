@@ -6,6 +6,13 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ### Added
 
+- Visual theme editor with a live Settings preview, light and dark palettes,
+  accent selection, corner radius, bar transparency and blur, text scale,
+  density and JSON text exchange.
+- Optional interface cleanup for home carousels, promotional banners,
+  Explore, Samples, casting, ratings, the Related tab and side navigation.
+  The editor links to album colors and video preferences.
+
 - Search LRCLib by corrected title and artist, compare versions and
   remember a selection for each song. Return to automatic matching from
   the lyrics panel.

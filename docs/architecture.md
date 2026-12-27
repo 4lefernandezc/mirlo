@@ -225,6 +225,14 @@ JSON filters and bass boost. EQ bypass restores the direct path. Local profiles
 store bands, preamp and bass boost. The WebKitGTK offline audio test measures
 a synthetic PCM signal with neutral filters, −6 dB preamp and bypass.
 
+The theme editor previews a sample locally using validated fields. The
+`mirlo-theme-1` text format includes the palette, accent switch and color,
+radius, transparency, blur, text scale and density. Settings imports them
+in one patch. The native validator checks the manifest bounds and hex
+color format. The player cannot write these fields. Cleanup uses static
+selectors in the existing theme sheet, without observers or polling.
+Custom CSS still follows generated styles.
+
 Lyrics use LRCLib with retries and next-track prefetching. The cache shares
 in-flight requests and retains up to six searches with a combined limit of
 262,144 UTF-16 code units for keys and text fields. Results over budget are

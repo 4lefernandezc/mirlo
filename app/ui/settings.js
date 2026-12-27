@@ -5,6 +5,18 @@
   const categories = ['General', 'Playback', 'Sound', 'Appearance', 'Integrations'];
   let controls;
   let refreshGroup;
+  let drawTheme;
+  function jumpToPlugin(id) {
+    const row = rows.find(row => row.element.dataset.plugin === id);
+    if (!row) return;
+    const target = row.element;
+    el('category').value = row.category;
+    el('search').value = '';
+    el('enabled-only').checked = false;
+    filter();
+    target.scrollIntoView({block:'center'});
+    target.querySelector('input')?.focus({preventScroll:true});
+  }
   let lastSaveFailed = false;
   async function refreshRuntime() {
     runtime = await invoke('get_settings_runtime');
@@ -123,6 +135,7 @@
         status(translate((apply === 'now' || apply === 'live') && !runtime.restartPending && !pendingReload ?
           'Saved. Applies immediately.' : 'Saved.'));
         filter();
+        if (patch.plugins?.['album-color-theme'] || resetId === 'album-color-theme') drawTheme?.();
       } catch (error) {
         lastSaveFailed = true;
         status(`${translate('Could not save. Your previous settings are unchanged.')} ${saveError(error)}`, true);
@@ -144,6 +157,7 @@
       if (!control.checkValidity()) {
         status(translate('Enter a valid value within the allowed range.'), true);
         refresh();
+        drawTheme?.();
         return;
       }
       const value = control.type === 'checkbox' ? control.checked :
@@ -153,6 +167,7 @@
         await save(patch(value), apply);
       } catch (_) {
         refresh();
+        drawTheme?.();
       } finally {
         control.disabled = false;
       }
@@ -337,6 +352,7 @@
       control.spellcheck = false;
     } else {
       control.type = option.type === 'boolean' ? 'checkbox' : option.type === 'number' ? 'number' : 'text';
+      if (plugin.id === 'user-theme' && option.path[0] === 'accent') control.type = 'color';
       for (const property of ['min', 'max', 'step']) {
         if (option[property] !== undefined) control[property] = option[property];
       }
@@ -389,7 +405,12 @@
     article.appendChild(head);
     if (plugin.description) article.appendChild(node('p', translate(plugin.description), 'desc'));
     const options = node('div', undefined, 'options');
-    if (plugin.id === 'disable-autoplay') {
+    if (plugin.id === 'user-theme') {
+      drawTheme = window.renderMirloTheme({
+        node, t:translate, options, plugin, renderOption, save, status, refreshers,
+        jump:jumpToPlugin, album:()=>fullConfig.plugins['album-color-theme'],
+      });
+    } else if (plugin.id === 'disable-autoplay') {
       options.appendChild(controls.select('autopause-mode','Pause automatically',[
         ['first','On first load only'], ['later','Between tracks only'], ['both','On first load and between tracks'],
       ], () => {

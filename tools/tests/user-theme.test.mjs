@@ -132,3 +132,32 @@ test('a disabled theme is not applied at boot', () => {
   });
   assert.equal(document.adoptedStyleSheets.length, 0);
 });
+
+test('visual overrides stay opt-in and disappear when returning to defaults', async()=>{
+  const {definition,document,window}=load();
+  await definition.start({getConfig:async()=>definition.defaults});
+  const sheet=document.adoptedStyleSheets[0];
+  assert.equal(sheet.css,'');
+  definition.onConfigChange({...definition.defaults, preset:'light', useAccent:true, accent:'#AABBCC',
+    transparency:35, blur:8, radius:0, textScale:115, density:'compact', hideGuide:true, hideSamples:true,
+    customCss:'body { color: blue; }'});
+  assert.equal(window.__MIRLO_FLAT_THEME__,true);
+  for (const part of ['#f5f6fa','#AABBCC','65%, transparent','blur(8px)','border-radius: 0px',
+    '11.5px','44px','#guide-wrapper','/samples']) assert.ok(sheet.css.includes(part),part);
+  assert.ok(!sheet.css.includes('/explore'));
+  assert.ok(sheet.css.endsWith('body { color: blue; }'));
+  definition.onConfigChange({...definition.defaults,preset:'dark'});
+  assert.match(sheet.css,/#121316/);
+  definition.onConfigChange(definition.defaults);
+  assert.equal(sheet.css,'');
+  assert.equal(window.__MIRLO_FLAT_THEME__,false);
+  assert.equal(document.adoptedStyleSheets.length,1);
+});
+
+test('untrusted visual values cannot inject styles or suppress album colors', async()=>{
+  const {definition,document,window}=load();
+  await definition.start({getConfig:async()=>({preset:'constructor',useAccent:true,accent:'#fff; } body{',
+    textScale:200,radius:'0px',transparency:100,blur:-5,hideRelated:'false',density:'tiny'})});
+  assert.equal(document.adoptedStyleSheets[0].css,'');
+  assert.equal(window.__MIRLO_FLAT_THEME__,false);
+});

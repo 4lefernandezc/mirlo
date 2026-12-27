@@ -43,7 +43,7 @@ test('runtime and timer controls stay local to the Settings window', () => {
   const player = permissions('main');
   const settings = permissions('settings');
   assert.deepEqual(player, ['allow-get-player-config','allow-set-plugin-config','allow-lyrics-timing','allow-report-player-state','allow-open-settings']);
-  for (const cmd of ['get-config', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
+  for (const cmd of ['get-config', 'manage-settings', 'manage-storage', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
     assert.ok(settings.includes(`allow-${cmd}`));
     assert.ok(!player.includes(`allow-${cmd}`));
   }
@@ -104,8 +104,9 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
       } else target[key] = value;
     }
   }
-  const window = { addEventListener(name, fn) { this['on' + name] = fn; }, __TAURI_INTERNALS__: { async invoke(cmd, args) {
+  const window = { location:{reload(){backend.reloaded=true;}}, addEventListener(name, fn) { this['on' + name] = fn; }, __TAURI_INTERNALS__: { async invoke(cmd, args) {
     backend.calls.push({ cmd, args: args && copy(args) });
+    if (cmd === 'manage_settings' || cmd === 'manage_storage') return backend.manage(cmd,copy(args));
     if (cmd === 'get_settings_locale') return language;
     if (cmd === 'get_settings_runtime') return copy(runtime);
     if (cmd === 'get_plugin_manifest') return copy(manifest);
@@ -160,7 +161,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
   } } };
   const document = {
     addEventListener(name, fn) { this["on"+name]=fn; },
-    documentElement: root,
+    documentElement: root, body:root,
     getElementById: (id) => ids[id] || descendants(root).find((node) => node.id === id),
     createElement: (tag) => new Element(tag),
     querySelectorAll: () => [],
@@ -172,6 +173,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
   vm.runInContext(ui('settings-controls.js'), context);
   vm.runInContext(ui('equalizer.js'), context);
   vm.runInContext(ui('theme-editor.js'), context);
+  vm.runInContext(ui('settings-manager.js'), context);
   vm.runInContext(ui('settings.js'), context);
   await flush();
   const plugin = (id) => descendants(root).find((node) => node.dataset.plugin === id);
@@ -742,4 +744,111 @@ test('every preview palette matches the player and dynamic colors follow the alb
   assert.match(preview(),/#345287 50%/);
   await document.getElementById('confirm-reset-album-color-theme').fire('click');
   assert.ok(!preview().includes('#345287'));
+});
+
+test('settings archive runs after queued edits, previews selected categories and applies the reviewed diff',async()=>{
+  const {document,backend,ids}=await load();
+  const el=id=>document.getElementById(id);
+  const changes=[{category:'Appearance',path:'user-theme.preset',before:'light',after:'forest'}];
+  assert.ok(!backend.calls.some(c=>c.cmd.startsWith('manage_')));
+  backend.manage=(cmd,{request})=>{
+    assert.equal(cmd,'manage_settings');
+    if(request.action==='export') {
+      assert.equal(backend.pending,0);
+      assert.equal(backend.config.start_hidden,true);
+      return {name:'prefs.json'};
+    }
+    if(request.action==='preview') return changes;
+    if(request.action==='apply') {
+      assert.deepEqual(request.expected,changes);
+      if(backend.stale) throw 'Settings changed. Preview again.';
+      return null;
+    }
+    return {profiles:['Test'],backups:[1234]};
+  };
+  el('start_hidden').checked=true;
+  await Promise.all([el('start_hidden').fire('change'),el('settings-export').fire('click')]);
+  assert.match(ids.status.textContent,/Descargas.*prefs.json/);
+  el('settings-library').open=true;
+  await el('settings-library').fire('toggle');
+  el('settings-source').value='1';
+  await el('settings-source').fire('change');
+  assert.equal(el('settings-file').hidden,true);
+  for(const key of ['General','Playback','Sound','Integrations']){
+    el('import-'+key).checked=false;
+    await el('import-'+key).fire('change');
+  }
+  await el('settings-review').fire('click');
+  assert.deepEqual(backend.calls.at(-1).args.request,{action:'preview',source:{kind:'profile',name:'Test'},categories:['Appearance']});
+  assert.match(el('settings-preview').textContent,/Claro → Bosque/);
+  assert.equal(el('settings-apply').hidden,false);
+  el('import-Appearance').checked=false;
+  await el('import-Appearance').fire('change');
+  assert.ok(el('settings-apply').hidden && el('settings-review').disabled);
+  el('import-Appearance').checked=true;
+  await el('import-Appearance').fire('change');
+  await el('settings-review').fire('click');
+  backend.stale=true;
+  await el('settings-apply').fire('click');
+  assert.equal(document.body.inert,false);
+  assert.ok(!backend.reloaded && el('settings-apply').hidden);
+  assert.match(ids.status.textContent,/vista previa/);
+  backend.stale=false;
+  await el('settings-review').fire('click');
+  await el('settings-apply').fire('click');
+  assert.ok(backend.reloaded);
+  assert.ok(!backend.calls.some(c=>c.cmd==='reload_player'));
+});
+
+test('profile and backup management confirm replacements and deletes; import files are bounded',async()=>{
+  const {document,backend,ids}=await load('en');
+  const el=id=>document.getElementById(id);
+  backend.manage=(_, {request})=>request.action==='preview'?[]:{profiles:['One'],backups:[123]};
+  el('settings-file').files=[{size:262145,text:async()=>{throw Error('should not read');}}];
+  const before=backend.calls.length;
+  await el('settings-review').fire('click');
+  assert.equal(backend.calls.length,before);
+  assert.match(ids.status.textContent,/256 KiB/);
+  el('settings-file').files=[{size:2,text:async()=>'{}'}];
+  await el('settings-review').fire('click');
+  assert.deepEqual(backend.calls.at(-1).args.request.source,{kind:'file',text:'{}'});
+  assert.match(el('settings-preview').textContent,/No changes/);
+  assert.equal(el('settings-apply').hidden,true);
+  el('settings-profile-name').value=' One ';
+  await el('settings-profile-create').fire('click');
+  assert.deepEqual(backend.calls.at(-1).args.request,{action:'create',name:'One'});
+  await el('settings-profile-update').fire('click');
+  assert.equal(backend.calls.at(-1).args.request.action,'create');
+  await el('settings-confirm-ok').fire('click');
+  assert.deepEqual(backend.calls.at(-1).args.request,{action:'update',name:'One'});
+  await el('backup-create').fire('click');
+  await el('settings-source-delete').fire('click');
+  await el('settings-confirm-cancel').fire('click');
+  assert.equal(backend.calls.at(-1).args.request.action,'backup');
+  await el('settings-source-delete').fire('click');
+  await el('settings-confirm-ok').fire('click');
+  assert.deepEqual(backend.calls.at(-1).args.request,{action:'delete',source:{kind:'backup',time:123}});
+});
+
+test('storage scans on demand, asks before cleanup and passes only the selected action',async()=>{
+  const {backend,document}=await load('en');
+  const el=id=>document.getElementById(id);
+  const requested=[];
+  backend.manage=(cmd,args)=>{
+    assert.equal(cmd,'manage_storage');
+    requested.push(args);
+    return {total:2048,cache:1024,temporary:0,logs:5,settings:900,library:119,other:0,offsets:4,
+      extensions:[{id:'precise-volume',bytes:91}]};
+  };
+  el('settings-storage').open=true;
+  await el('settings-storage').fire('toggle');
+  assert.match(el('settings-storage').textContent,/2 KiB/);
+  assert.ok(el('storage-temporary').disabled);
+  assert.ok(el('storage-precise-volume'));
+  await el('storage-logs').fire('click');
+  await el('storage-confirm-cancel').fire('click');
+  await el('storage-cache').fire('click');
+  assert.deepEqual(requested,[{action:'inspect'}]);
+  await el('storage-confirm-ok').fire('click');
+  assert.deepEqual(requested,[{action:'inspect'},{action:'cache'}]);
 });

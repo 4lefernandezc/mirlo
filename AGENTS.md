@@ -9,6 +9,18 @@ and [user documentation](docs/user/settings.md).
 
 Current version: **0.1.15** (Windows and Linux).
 
+Unreleased changes on the stable codebase
+
+- Settings → General offers selective preference restore from JSON,
+  16 named profiles and the last ten manual or automatic backups.
+  Keep `manage_settings` and `manage_storage` local to Settings. Validate
+  snapshots and recheck the preview under the config lock before saving.
+  Preserve excluded data and back up the previous settings before applying.
+- Storage scans run on demand. Clear HTTP cache through the engine API only.
+  Keep cookies, web profiles and invalid-config backups out of cleanup.
+  Windows tests can exercise profiles and cache with an isolated debug
+  executable. See [checks](app/README.md#checks).
+
 Version 0.1.15 additions and performance changes:
 
 - The visual editor in `app/ui/theme-editor.js` previews typed theme
@@ -145,6 +157,8 @@ app/src-tauri/src/desktop.rs  Native actions and clipboard
 app/src-tauri/src/quick_settings.rs  Native tray preferences and timer presets
 app/src-tauri/src/config.rs   Configuration defaults, patches and persistence
 app/src-tauri/src/preferences.rs  Extension field validation
+app/src-tauri/src/settings_archive.rs  Settings exchange, profiles and recovery
+app/src-tauri/src/storage.rs  Local storage inventory and cleanup
 app/src-tauri/src/session.rs  Session modes, diagnostics, tray and lyric timing
 app/src-tauri/src/plugins.rs  Extension registry and Settings manifest
 app/src-tauri/src/hotkeys.rs  Playback/volume bindings and availability checks

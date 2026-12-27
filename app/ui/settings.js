@@ -31,10 +31,10 @@
       if (el(key) && !el(key).disabled) el(key).checked = !!runtime[key];
     }
   }
-  function addRow(element, category, enabled, panel = false) {
+  function addRow(element, category, enabled, panel = false, searchText = element.textContent) {
     const group = groups.get(category);
     (panel ? group.plugins : group.general).appendChild(element);
-    rows.push({element, category, enabled, text: normalized(element.textContent)});
+    rows.push({element, category, enabled, text: normalized(searchText)});
   }
   const generalFields = [
     ['autostart','Launch at login','General','now'],
@@ -146,6 +146,33 @@
     return task;
   }
 
+  // Serialize profile operations behind pending per-field writes. Only reload
+  // this local document after a successful commit, never the playing track.
+  function manage(command, args) {
+    const apply = args.request?.action === 'apply';
+    if (apply) document.body.inert = true;
+    const task = saveQueue.then(async () => {
+      try {
+        status(translate('Working…'));
+        const result = await invoke(command,args);
+        if (apply) {
+          try { window.sessionStorage.setItem('mirlo.settings.applied','1'); } catch (_) {}
+          window.location.reload();
+        } else {
+          if (args.action === 'lyricOffsets') pendingReload = true;
+          status(translate(args.action && args.action !== 'inspect' ? 'Cleanup requested.' : ''));
+        }
+        return result;
+      } catch (error) {
+        if (apply) document.body.inert = false;
+        status(saveError(error),true);
+        throw error;
+      }
+    });
+    saveQueue = task.catch(()=>{});
+    return task;
+  }
+
   function bind(control, read, patch, apply) {
     const refresh = () => {
       if (control.type === 'checkbox') control.checked = !!read();
@@ -199,6 +226,11 @@
     if (button) button.disabled = !runtime.canRestore || runtime.discreet || fullConfig.resume_playback === false;
   }
 
+  const managerLabels = new Map([
+    ...generalFields.map(([key,label])=>[key,label]),
+    ['language','Mirlo language'],['resume_playback','Restore playback'],['resume_paused','Restore in pause'],
+  ]);
+
   function renderPlaybackTools() {
     const card = node('article',undefined,'plugin');
     card.append(node('strong',translate('Smart pause')),node('p',translate('Only resume a track paused by Mirlo. Desktop and audio signals depend on system support.'),'desc'));
@@ -212,6 +244,7 @@
       ['resume_output','Resume on return to the original output'],
     ];
     for (const [key,title] of keys) {
+      managerLabels.set(key,title);
       const field = node('label',undefined,'field inline');
       const input = node('input');
       input.id = key;
@@ -600,11 +633,19 @@
       renderLink();
       renderPlaybackTools();
       renderMediaShortcuts();
+      window.renderSettingsManager({
+        node, t:translate, row:addRow, status, run:manage, categories, labels:managerLabels, manifest, jump:jumpToPlugin,
+      });
       controls.diagnostics();
       for (const plugin of manifest) renderPlugin(plugin);
       for (const id of ['search', 'category', 'enabled-only', 'reload']) el(id).disabled = false;
       filter();
-      status('');
+      let applied = false;
+      try {
+        applied = window.sessionStorage.getItem('mirlo.settings.applied') === '1';
+        window.sessionStorage.removeItem('mirlo.settings.applied');
+      } catch (_) {}
+      status(applied ? translate('Preferences applied. A backup is available.') : '');
       await refreshTimer();
     } catch (error) {
       status(`${translate('Could not load settings.')} ${String(error)}`, true);

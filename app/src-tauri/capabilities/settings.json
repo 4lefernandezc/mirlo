@@ -6,6 +6,8 @@
   "permissions": [
     "core:default",
     "allow-get-config",
+    "allow-manage-settings",
+    "allow-manage-storage",
     "allow-open-music-link",
     "allow-restore-session",
     "allow-restart-app",

@@ -6,6 +6,8 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "get_config",
+            "manage_settings",
+            "manage_storage",
             "open_music_link",
             "restore_session",
             "get_player_config",

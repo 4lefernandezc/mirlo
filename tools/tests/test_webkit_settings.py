@@ -30,6 +30,15 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'get_settings_runtime') return {windows: false, restartPending:true,
       diagnostics:{display:'Wayland',sandboxFallback:true,shortcuts:2,failedKeys:['Next track']}};
     if (cmd === 'get_config') return settings;
+    if (cmd === 'manage_settings') {
+      if (args.request.action === 'list') return {profiles:['Night'],backups:[123456789]};
+      if (args.request.action === 'preview') return [
+        {category:'General',path:'start_hidden',before:false,after:true},
+        {category:'General',path:'desktop_shortcuts.settings',before:null,after:'Ctrl+Alt+T'},
+      ];
+    }
+    if (cmd === 'manage_storage') return {total:4096,cache:1024,settings:512,other:2560,logs:0,
+      temporary:0,library:0,offsets:0,extensions:[{id:'user-theme',bytes:250}]};
     if (cmd === 'get_sleep_timer') return {id:0, mode:'off'};
     if (cmd === 'patch_settings') {
       Object.assign(settings.plugins, args.patch.plugins || {});
@@ -50,6 +59,22 @@ window.__TAURI_INTERNALS__ = {
   check(!el('notifications') && el('notice').textContent.includes('X11'), 'platform notice');
   check(window.innerWidth === 640, 'unexpected test viewport ' + innerWidth);
   check(document.documentElement.scrollWidth <= window.innerWidth, 'horizontal overflow');
+  el('settings-library').open = true;
+  el('settings-storage').open = true;
+  await new Promise(resolve => setTimeout(resolve,80));
+  check(el('settings-source').options.length === 3, 'profiles and backups');
+  el('settings-source').value = '1';
+  el('settings-source').dispatchEvent(new Event('change'));
+  el('settings-review').click();
+  await new Promise(resolve => setTimeout(resolve,40));
+  check(el('settings-preview').textContent.includes('No → Sí') && !el('settings-apply').hidden, 'localized preview');
+  el('import-General').click();
+  check(el('settings-apply').hidden, 'old preview unavailable');
+  el('storage-cache').click();
+  check(el('storage-confirm-ok').offsetWidth && el('storage-logs').disabled, 'storage confirmation');
+  el('storage-confirm-cancel').click();
+  check(!el('storage-confirm-ok').offsetWidth, 'clear canceled');
+  check(document.documentElement.scrollWidth <= window.innerWidth, 'manager overflow');
   const preview = el('theme-preview');
   const palette = document.querySelector('[data-plugin="user-theme"] [data-path="preset"]');
   palette.value = 'light';

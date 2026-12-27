@@ -41,6 +41,21 @@ fn log_path() -> PathBuf {
     crate::data_root::root().join("logs").join("mirlo.log")
 }
 
+/// Close only our own log handle during cleanup and resume logging even
+/// when removal of a rotated file fails.
+pub(crate) fn clear() -> std::io::Result<()> {
+    let mut log = LOG_FILE
+        .get()
+        .ok_or(std::io::ErrorKind::NotFound)?
+        .lock()
+        .map_err(|_| std::io::ErrorKind::Other)?;
+    *log = None;
+    let path = log_path();
+    let result = crate::storage::remove_logs(&crate::data_root::root());
+    *log = Some(OpenOptions::new().append(true).create(true).open(path)?);
+    result
+}
+
 fn rotate(path: &Path) {
     let Ok(meta) = std::fs::metadata(path) else {
         return;

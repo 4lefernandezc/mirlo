@@ -4,6 +4,14 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
+### Added
+
+- Export preferences as JSON, review changes and import selected categories.
+  Mirlo saves the previous settings before applying a file, profile or backup.
+- Keep up to 16 local settings profiles and ten recent restore points.
+- Inspect local storage on demand. Clear player cache, temporary files,
+  diagnostic logs, lyric offsets or saved lyric choices independently.
+
 ## [0.1.15] - 2026-12-26
 
 ### Added

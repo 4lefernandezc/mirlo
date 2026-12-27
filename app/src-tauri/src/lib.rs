@@ -28,8 +28,10 @@ mod plugins;
 mod preferences;
 mod quick_settings;
 mod session;
+mod settings_archive;
 mod sleep_timer;
 mod startup;
+mod storage;
 mod updates;
 mod window_state;
 
@@ -1188,6 +1190,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
+            settings_archive::manage_settings,
+            storage::manage_storage,
             open_music_link,
             restore_session,
             get_player_config,

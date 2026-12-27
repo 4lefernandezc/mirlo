@@ -11,6 +11,8 @@ app/
   src-tauri/
     src/lib.rs              Windows, commands, hotkeys, tray, single instance
     src/config.rs           JSON settings and field-patch validation
+    src/settings_archive.rs Settings exchange, profiles and restore points
+    src/storage.rs          On-demand local inventory and cleanup
     src/data_root.rs        Installed/portable data-root resolution
     src/bridge.js           Player bridge and extension host
     src/plugins.rs          Extension sources and Settings metadata
@@ -260,6 +262,29 @@ cargo test --manifest-path app/src-tauri/Cargo.toml --lib
 node --test tools/tests/*.test.mjs
 ./tools/tests/measure-memory.test.ps1
 ```
+
+On Windows with Mirlo closed, run `./tools/tests/settings-profile.test.ps1`
+after a debug build. It uses Node 24 and WebView2's local debug port with
+a temporary profile. It checks the Settings UI, backup, restore, cache,
+log cleanup and recovery mode. To test alongside an installed instance,
+build a separate debug identity once in PowerShell:
+
+```powershell
+$env:CARGO_TARGET_DIR = "$env:TEMP\mirlo-target"
+$env:TAURI_CONFIG = '{"identifier":"com.mirlo.app.settings-test"}'
+try {
+    cargo build --manifest-path app/src-tauri/Cargo.toml
+    if ($LASTEXITCODE) { throw 'Test build failed' }
+    Copy-Item "$env:CARGO_TARGET_DIR\debug\mirlo.exe" "$env:CARGO_TARGET_DIR\debug\mirlo-settings-test.exe"
+} finally {
+    Remove-Item Env:TAURI_CONFIG
+}
+cargo build --manifest-path app/src-tauri/Cargo.toml
+./tools/tests/settings-profile.test.ps1 -IsolatedBuild
+```
+
+Rerun the final command alone for renderer-only iterations. Rebuild the
+test executable after changes to embedded Settings, Rust or capabilities.
 
 Linux packaging and integration checks use `xvfb` and `xauth` for a virtual
 display. The offline audio test also uses `python3-gi` and

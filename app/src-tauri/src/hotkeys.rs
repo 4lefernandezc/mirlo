@@ -131,6 +131,10 @@ fn bindings(config: &Config) -> Result<Vec<Binding>, Value> {
     Ok(result)
 }
 
+pub fn validate_bindings(config: &Config) -> Result<(), Value> {
+    bindings(config).map(|_| ())
+}
+
 pub fn check_changes(app: &AppHandle, current: &Config, next: &Config) -> Result<(), Value> {
     let volume_shortcuts = |config: &Config| {
         config

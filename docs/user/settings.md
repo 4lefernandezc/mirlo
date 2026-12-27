@@ -1,6 +1,6 @@
 # Settings and sleep timer
 
-Desktop integration, smart pause, extended sessions, A-B loops and background savings are [unreleased](../../CHANGELOG.md#unreleased).
+Settings profiles, backups and storage are [unreleased](../../CHANGELOG.md#unreleased).
 
 Open Settings with the sliders button in the player, from the tray menu or
 with `mirlo.exe --settings`.
@@ -134,6 +134,60 @@ the loop and prevents new marks until the timer ends or is cancelled.
   supported codecs, shortcut status, extension errors and any disabled
   renderer isolation warning. **Copy summary** copies it for your review.
   It excludes account details, file paths, URLs, key combinations and songs.
+
+## Settings profiles and backups
+
+Open **General → Settings profiles and backups**. **Export settings**
+creates a new `Mirlo-settings-<timestamp>.json` file in Downloads.
+Keep a copy outside the Mirlo data folder if you plan to remove the app.
+
+- Choose **Back up now** to keep a local restore point. Mirlo keeps the
+  ten newest manual and automatic backups together.
+- To save a setup you use often, enter a unique name and choose **Save
+  profile**. You can keep 16 profiles with names up to 40 characters.
+  Choose a profile under **Import from** to rename, replace or delete it.
+  To rename, enter the new name in the same field. Replacing a profile
+  saves your current preferences over that profile.
+
+To restore preferences:
+
+1. Choose a profile, dated backup or **Settings file**. For files, pick a
+   Mirlo settings export (JSON up to 256 KiB). Theme JSON and raw
+   `config.json` files use different formats.
+2. Leave checked only the categories you want to replace. **General**
+   includes login launch, language and playback shortcuts. **Sound**
+   includes volume keys and their scope.
+3. Select **Preview changes** and review each old and new value. Missing
+   extension overrides in a selected category return to their defaults.
+4. Choose **Apply and back up**. Mirlo saves your previous preferences,
+   applies the changes and refreshes Settings. Follow the reload or restart
+   reminder if shown. If the reviewed changes are stale, preview again.
+   To undo an import, select the latest backup and repeat these steps.
+
+Exports, profiles and restore points include shortcut combinations and
+active EQ settings. They exclude sign-in data, cookies, credentials,
+Discord application IDs, custom service URLs, custom CSS, named EQ profiles,
+remembered volume, last captions language, song data, session modes and
+timer state. These exclusions are preserved when you restore. Review an
+export before sharing it. The JSON is plain text.
+
+## Storage
+
+Open **General → Storage** to measure local usage. **Refresh** runs a
+new scan. The total includes files in Mirlo's data folder plus the disk
+cache reported by WebKitGTK on Linux. Other browser data managed separately
+by Linux is outside this estimate. Extension sizes estimate the settings
+already counted in `config.json`. **Manage** jumps to that extension's
+controls, including its individual reset.
+
+Each cleanup asks for confirmation. Clearing the player cache keeps cookies
+and sign-in data. The player can immediately cache resources again. Temporary
+file cleanup only removes leftover settings, backup-library and window-state
+writes. It preserves numbered invalid configuration backups. Diagnostic
+log cleanup clears the current and rotated logs and resumes logging.
+Song timing corrections and saved lyric versions have separate controls.
+Open the official player outside discreet and recovery modes to clear saved
+versions. This request targets only Mirlo's lyric choices in site storage.
 
 ## Shortcut editor
 

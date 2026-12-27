@@ -48,6 +48,24 @@ under this root; Linux's web profile is managed by WebKitGTK/Tauri.
 Configuration has general fields plus a per-extension `plugins` map.
 Defaults fill missing fields and versioned migrations handle existing files.
 
+The local `manage_settings` command projects an allowlist of preferences
+into `mirlo-settings-1` snapshots. Exports use a new file in Downloads.
+The player never receives the profile library. `settings-library.json`
+contains up to 16 named snapshots and ten timestamped backups. Before
+committing a restore, the shell validates the snapshot and the merged
+shortcuts, recomputes the requested diff under the configuration lock and
+rejects stale previews. It writes the recovery snapshot before using the
+normal settings commit path. A failed commit attempts to restore the previous
+backup list. No unselected categories or excluded fields are replaced.
+
+The local `manage_storage` command runs on demand off the event loop. It
+skips links and Windows reparse points. It counts WebView2's default HTTP
+cache within the profile or adds WebKitGTK's reported disk cache usage on
+Linux. Cleanup uses WebView2's disk-cache flag or the WebKit context cache
+API. File cleanup accepts only fixed Mirlo log and temporary names. Clearing
+stored lyric versions requests removal of a single player-origin key and
+does not read the saved identifiers. Details are in [Settings](user/settings.md#storage).
+
 Settings queues field patches; Rust validates and merges them while holding
 the same write lock used by other configuration commands. Persistence succeeds
 before replacing in-memory state. Failure restores the edited Settings control.
@@ -170,7 +188,7 @@ their respective extensions. Lyric timing is scoped to the active non-ad
 track. The command rejects access in recovery and discreet modes.
 `capabilities/settings.json` grants the local window the full preferences,
 manifest, locale, runtime diagnostics, patches, resets, session modes, timers,
-reload and restart. There is no remote filesystem path command.
+profile and backup management, storage actions, reload and restart. There is no remote filesystem path command.
 
 `session.rs` keeps recovery and discreet mode in memory. Recovery skips the
 extension registration callback entirely, including theme CSS. Discreet mode

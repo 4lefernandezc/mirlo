@@ -70,7 +70,12 @@ pub fn seed(geometry: Option<WindowGeometry>) {
     }
 }
 
+pub(crate) static FILE_LOCK: Mutex<()> = Mutex::new(());
+
 fn save(geometry: &WindowGeometry) {
+    let Ok(_guard) = FILE_LOCK.lock() else {
+        return;
+    };
     let dir = crate::config::app_data_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;

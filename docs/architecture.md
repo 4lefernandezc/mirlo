@@ -53,9 +53,13 @@ the same write lock used by other configuration commands. Persistence succeeds
 before replacing in-memory state. Failure restores the edited Settings control.
 
 `media_shortcuts` stores play/pause, next and previous accelerators, with
-defaults for existing configurations. `hotkeys.rs` parses these and the
-precise-volume bindings, checks duplicates by normalized shortcut identity and
-probes new enabled combinations with the OS before saving changed bindings.
+defaults for existing configurations. `desktop_shortcuts` holds additional
+actions and `local_shortcuts` selects window scope per key. `hotkeys.rs`
+checks normalized duplicates across all three groups including volume.
+Only enabled global keys are probed with the OS. Player-only assignments use
+a hidden window menu. Both paths dispatch fixed native action IDs.
+Clipboard writes require an explicit shell action and use the current
+non-ad playback report. The renderer has no clipboard command.
 Running assignments remain unchanged until restart. Settings compares the
 configured active bindings against those requested at process launch. The
 restart reminder survives player reloads and closing the Settings window.
@@ -81,6 +85,21 @@ seeking or changing playback. It stops on trusted user input, shell media
 controls, entering a discreet session or disabling resume. Early cancellation
 also disarms later retries. The startup policy can force the saved track to
 open paused while preserving its position.
+
+## Desktop startup
+
+`startup.rs` registers the current executable with `--login` in the current
+user's Windows Run key or XDG autostart directory. Linux prefers an existing
+AppImage path. Changes are made only when the login preference changes.
+A failed config write attempts to restore the preceding registration.
+The quiet login guard covers player documents created during the first
+minute of startup and releases on trusted input or a shell playback action.
+
+The local `open_music_link` command and command-line arguments use the same
+route validator. It rebuilds HTTPS URLs on the exact music.youtube.com
+host, excluding credentials and unrelated query parameters. A cold launch
+uses the validated URL for the first navigation. A second launch cancels
+pending restoration before navigating the existing window.
 
 ## Background activity
 

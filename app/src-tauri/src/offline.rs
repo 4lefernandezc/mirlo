@@ -32,7 +32,7 @@ fn navigate(window: &WebviewWindow, url: String) {
 }
 
 /// Attach before the first player navigation, including failures during boot.
-pub fn install(window: &WebviewWindow) {
+pub fn install(window: &WebviewWindow, initial: String) {
     let target = window.clone();
     if let Err(err) = window.with_webview(move |platform| {
         #[cfg(target_os = "linux")]
@@ -63,7 +63,7 @@ pub fn install(window: &WebviewWindow) {
         if let Err(err) = register_windows(&platform.controller(), target.clone()) {
             log_error!("offline: could not install navigation handler: {err}");
         }
-        navigate(&target, crate::PLAYER_URL.to_owned());
+        navigate(&target, initial);
     }) {
         log_error!("offline: with_webview failed: {err}");
     }

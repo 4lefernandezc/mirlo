@@ -6,6 +6,15 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ### Added
 
+- Optional Windows and Linux login launch, independent hidden startup
+  and a playback preference for login sessions.
+- Open YouTube Music links from Settings or the command line. The running
+  instance handles links and skips pending playback restoration.
+- A shared local and global shortcut editor with new desktop actions,
+  including ten-second seeks, mute, speed changes and showing the player.
+- Tray volume, clipboard, album and artist navigation, lyrics, speed,
+  EQ bypass and profile cycling, plus a ten-minute timer extension.
+
 - **Reduce background activity** in General. After 30 seconds hidden or
   minimized without playback, Mirlo pauses player discovery and lyrics
   lookups. Showing the player or resuming playback restores activity.

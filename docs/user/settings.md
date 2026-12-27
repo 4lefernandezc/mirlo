@@ -1,11 +1,40 @@
 # Settings and sleep timer
 
-Background activity and tray quick settings are [unreleased](../../CHANGELOG.md#unreleased).
+Desktop integration, background activity and tray quick settings are [unreleased](../../CHANGELOG.md#unreleased).
 
 Open Settings with the sliders button in the player, from the tray menu or
 with `mirlo.exe --settings`.
 
+## Starting Mirlo and opening links
+
+In **General**, turn on **Launch at login** to start Mirlo automatically
+for your Windows or Linux user. **Start hidden in the tray** also applies
+to manual launches. Both options default off. Check that your desktop
+shows tray icons first. Run `mirlo --show` to show the window.
+After moving a portable executable or AppImage, toggle login launch off
+and on again to update its location.
+
+By default a login launch restores a saved position paused and blocks
+unattended startup playback. **Playback → Allow playback on login** uses
+your normal restoration and autoplay preferences instead.
+
+Paste an HTTPS link from `music.youtube.com` into **General → YouTube Music
+link** and select **Open link** or press Enter. You can also pass a quoted
+link as a command-line argument. Supported routes include songs, playlists,
+album and artist browse pages and channels. Song links accept a playlist
+and a starting position in seconds (`t=90s` or `start=90`). An explicit
+link opens in the player window and takes priority over session restore.
+Mirlo leaves your browser's link associations unchanged.
+
 ## General preferences
+
+**Tray → Player** includes volume, mute, ten-second seeks, speed, lyrics,
+copying a song link or title and artist, and opening the current album
+or artist when the player exposes the corresponding links. Lyrics require
+the extension. **Toggle equalizer** first enables EQ and then switches
+between processed and original sound. **Next EQ profile** cycles through
+saved profiles or opens Settings if none exist. **Add 10 min** is available
+for timed pauses with at most 1,430 minutes left.
 
 The tray menu lets you play or pause, skip forward or back, see the remaining
 timer and cancel it. **Appearance** has an optional track title in this menu,
@@ -71,12 +100,18 @@ one binding. Existing configurations retain the following defaults.
 | Next | `Ctrl+Alt+ArrowRight` |
 | Previous | `Ctrl+Alt+ArrowLeft` |
 
-The **Global media hotkeys** switch controls these three playback actions.
-Optional volume bindings are separate, under **Sound → Precise volume**, and
-require that extension to be enabled.
+Choose **Global** or **Player only** per action. The global media switch
+controls global assignments except volume. Volume keys require **Precise
+volume** and keep their existing values. Player-only shortcuts remain active
+when global shortcuts are off. Avoid assigning unmodified typing keys.
+
+New actions start unassigned. They include the Player tray actions,
+showing or hiding Mirlo, opening Settings, discreet mode, extending the timer
+and liking the current song. Like uses the official player button when
+available and can change your account. It does not remove an existing like.
 
 Saving rejects invalid syntax, duplicate enabled combinations (including
-aliases such as `Ctrl`/`Control`) and combinations the OS cannot register.
+aliases such as `Ctrl`/`Control`) and global combinations the OS cannot register.
 On failure the field returns to its saved value. The check temporarily probes
 new combinations without replacing the running bindings.
 **Restart Mirlo** applies changed assignments after queued saves finish.

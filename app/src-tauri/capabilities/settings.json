@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "allow-get-config",
+    "allow-open-music-link",
     "allow-restart-app",
     "allow-reset-plugin",
     "allow-set-session-mode",

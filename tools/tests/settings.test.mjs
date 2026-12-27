@@ -115,6 +115,11 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
       delete backend.config.plugins[args.pluginId];
       return copy(backend.config);
     }
+    if (cmd === 'open_music_link') {
+      if (backend.linkError) throw Error();
+      backend.opened = args.link;
+      return;
+    }
     if (cmd === 'restart_app') { backend.restartPendingSaves = backend.pending; return; }
     if (cmd === 'get_sleep_timer') {
       const result = copy(backend.timer);
@@ -189,6 +194,33 @@ test('Spanish covers every manifest label and value; unsupported languages fall 
   assert.match(other.plugin('precise-volume').textContent, /Precise volume/);
 });
 
+test('desktop fields use independent patches and only clear successful links',async()=>{
+  const {backend,document,ids} = await load('es');
+  const get = id => document.getElementById(id);
+  for (const id of ['autostart','start_hidden','login_resume']) {
+    get(id).checked = true;
+    await get(id).fire('change');
+    assert.equal(backend.config[id],true);
+  }
+  get('scope-mute').value = 'local';
+  await get('scope-mute').fire('change');
+  get('shortcut-mute').value = 'Ctrl+M';
+  await get('shortcut-mute').fire('change');
+  assert.deepEqual(backend.config.desktop_shortcuts,{mute:'Ctrl+M'});
+  assert.deepEqual(backend.config.local_shortcuts,{mute:true});
+  const link = get('music-link');
+  link.value = 'invalid';
+  backend.linkError = true;
+  await get('open-link').fire('click');
+  assert.equal(link.value,'invalid');
+  assert.match(ids.status.textContent,/No se pudo abrir/);
+  backend.linkError = false;
+  link.value = ' https://music.youtube.com/watch?v=id ';
+  await get('open-link').fire('click');
+  assert.equal(backend.opened,'https://music.youtube.com/watch?v=id');
+  assert.equal(link.value,'');
+});
+
 test('rapid toggle, options and general edits are serialized field patches, not stale snapshots', async () => {
   const { backend, control, document } = await load();
   const toggle = control('precise-volume');
@@ -197,7 +229,7 @@ test('rapid toggle, options and general edits are serialized field patches, not 
   const steps = control('precise-volume', 'steps');
   steps.value = '2';
   const second = steps.fire('change');
-  const up = control('precise-volume', 'globalShortcuts.volumeUp');
+  const up = document.getElementById('shortcut-volumeUp');
   up.value = 'Ctrl+Alt+ArrowUp';
   const third = up.fire('change');
   const notifications = document.getElementById('notifications');
@@ -259,7 +291,7 @@ test('Linux hides Windows integrations and a pending restart survives reopening 
 
 test('restart outranks reload and immediate saves until the binding change is reverted', async () => {
   const { ids, document, control } = await load();
-  const key = control('precise-volume', 'globalShortcuts.volumeUp');
+  const key = document.getElementById('shortcut-volumeUp');
   key.value = 'Ctrl+Alt+ArrowUp';
   await key.fire('change');
   const toggle = control('precise-volume');

@@ -142,6 +142,7 @@ pub struct TrayStatus {
     pub quick: crate::quick_settings::Controls,
     pub playback: MenuItem<tauri::Wry>,
     pub timer: MenuItem<tauri::Wry>,
+    pub extend: MenuItem<tauri::Wry>,
     pub recovery: MenuItem<tauri::Wry>,
     pub updates: std::sync::Mutex<TrayUpdates>,
 }
@@ -169,6 +170,7 @@ struct TrayLabels {
     playback: String,
     recovery: &'static str,
     timer: (String, bool),
+    extend: bool,
 }
 
 pub fn action(id: &str) -> Option<&'static str> {
@@ -247,6 +249,13 @@ fn timer_label(es: bool, snapshot: &Value, now: u64) -> (String, bool) {
     }
 }
 
+fn can_extend(timer: &Value, now: u64) -> bool {
+    timer["mode"] == "minutes"
+        && timer["endsAt"]
+            .as_u64()
+            .is_some_and(|at| at > now && at - now <= 1430 * 60_000)
+}
+
 pub fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.try_state::<TrayStatus>() else {
         return;
@@ -280,11 +289,13 @@ pub fn refresh_tray(app: &AppHandle) {
         .lock()
         .map(|t| t.snapshot())
         .unwrap_or_default();
+    let now = crate::sleep_timer::now_ms();
     let labels = TrayLabels {
+        extend: can_extend(&snapshot, now),
         quick: crate::quick_settings::labels(es, savings, discreet),
         playback,
         recovery,
-        timer: timer_label(es, &snapshot, crate::sleep_timer::now_ms()),
+        timer: timer_label(es, &snapshot, now),
     };
     // Native menu getters also require a round trip to the UI thread. Avoid
     // polling them while idle, and never hold a lock across a menu call.
@@ -319,6 +330,11 @@ pub fn refresh_tray(app: &AppHandle) {
         }
         if old.map(|p| p.recovery) != Some(labels.recovery)
             && tray.recovery.set_text(labels.recovery).is_err()
+        {
+            return;
+        }
+        if old.map(|p| p.extend) != Some(labels.extend)
+            && tray.extend.set_enabled(labels.extend).is_err()
         {
             return;
         }
@@ -360,12 +376,22 @@ mod tests {
         assert!(!timer_label(true, &json!({"mode":"off"}), 0).1);
     }
     #[test]
+    fn extension_is_only_available_for_eligible_deadlines() {
+        let timer = json!({"mode":"minutes","endsAt":1440*60000});
+        assert!(!can_extend(&timer, 0));
+        assert!(can_extend(&timer, 600000));
+        assert!(!can_extend(&timer, 1440 * 60000));
+        assert!(!can_extend(&json!({"mode":"track"}), 0));
+    }
+
+    #[test]
     fn discreet_mode_supersedes_queued_titles_before_the_menu_updates() {
         let labels = |discreet| TrayLabels {
             quick: crate::quick_settings::labels(false, true, discreet),
             playback: playback_label(false, !discreet, Some(&json!({"title":"Private"}))),
             recovery: "Reload",
             timer: ("Cancel".into(), false),
+            extend: false,
         };
         let mut updates = TrayUpdates {
             applied: Some(labels(true)),

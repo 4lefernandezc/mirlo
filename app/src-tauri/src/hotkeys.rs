@@ -13,7 +13,7 @@ use crate::logging::{log_error, log_info};
 struct Binding {
     name: &'static str,
     shortcut: Shortcut,
-    js: &'static str,
+    id: &'static str,
     enabled: bool,
 }
 
@@ -22,49 +22,66 @@ fn table() -> &'static Mutex<Vec<Binding>> {
     TABLE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn configured(config: &Config) -> [(&'static str, &str, &'static str, bool); 5] {
-    let volume = config.plugins.get("precise-volume");
-    let volume_enabled = volume
-        .and_then(|v| v.get("enabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let volume_key = |key: &str| {
-        volume
-            .and_then(|v| v.get("globalShortcuts"))
-            .and_then(|v| v.get(key))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-    };
-    [
-        ("Play / pause", &config.media_shortcuts.play_pause,
-            "window.__mirlo?.player.playPause()", config.hotkeys_enabled),
-        ("Next track", &config.media_shortcuts.next,
-            "window.__mirlo?.player.next()", config.hotkeys_enabled),
-        ("Previous track", &config.media_shortcuts.previous,
-            "window.__mirlo?.player.previous()", config.hotkeys_enabled),
-        ("Volume up", volume_key("volumeUp"),
-            "window.__MIRLO_PLUGINS__?.isEnabled('precise-volume') && window.__mirlo?.plugins.get('precise-volume')?.changeVolume(true)", volume_enabled),
-        ("Volume down", volume_key("volumeDown"),
-            "window.__MIRLO_PLUGINS__?.isEnabled('precise-volume') && window.__mirlo?.plugins.get('precise-volume')?.changeVolume(false)", volume_enabled),
-    ]
+type Assignment<'a> = (&'static str, &'a str, &'static str, bool);
+fn local(cfg: &Config, id: &str) -> bool {
+    cfg.local_shortcuts.get(id) == Some(&true)
 }
-
-/// Compare desired assignments to those requested at startup, independently
-/// of failed OS registrations and of unrelated extension preferences.
-pub fn active_bindings(config: &Config) -> [String; 5] {
-    configured(config).map(|(_, key, _, enabled)| {
-        if enabled {
-            key.trim().to_owned()
+fn configured(config: &Config) -> Vec<Assignment<'_>> {
+    let mut result = Vec::new();
+    for (id, label, key) in [
+        (
+            "play_pause",
+            "Play / pause",
+            &config.media_shortcuts.play_pause,
+        ),
+        ("next", "Next track", &config.media_shortcuts.next),
+        (
+            "previous",
+            "Previous track",
+            &config.media_shortcuts.previous,
+        ),
+    ] {
+        result.push((
+            label,
+            key.as_str(),
+            id,
+            config.hotkeys_enabled || local(config, id),
+        ));
+    }
+    for &(id, label, _) in crate::desktop::ACTIONS {
+        let (key, enabled) = if matches!(id, "volumeUp" | "volumeDown") {
+            let vol = config.plugins.get("precise-volume").unwrap_or(&Value::Null);
+            (
+                vol["globalShortcuts"][id].as_str().unwrap_or(""),
+                vol["enabled"] != false,
+            )
         } else {
-            String::new()
-        }
-    })
+            (
+                config.desktop_shortcuts.get(id).map_or("", String::as_str),
+                config.hotkeys_enabled || local(config, id),
+            )
+        };
+        result.push((label, key, id, enabled));
+    }
+    result
+}
+pub fn active_bindings(config: &Config) -> Vec<String> {
+    configured(config)
+        .into_iter()
+        .map(|(_, key, id, enabled)| {
+            if enabled && !key.trim().is_empty() {
+                format!("{}:{}", local(config, id), key.trim())
+            } else {
+                String::new()
+            }
+        })
+        .collect()
 }
 
 fn parse(
     name: &'static str,
     accelerator: &str,
-    js: &'static str,
+    id: &'static str,
     enabled: bool,
 ) -> Result<Option<Binding>, Value> {
     if accelerator.trim().is_empty() {
@@ -77,7 +94,7 @@ fn parse(
     Ok(Some(Binding {
         name,
         shortcut,
-        js,
+        id,
         enabled,
     }))
 }
@@ -98,8 +115,8 @@ fn bindings(config: &Config) -> Result<Vec<Binding>, Value> {
         }
     }
     let mut result: Vec<Binding> = Vec::new();
-    for (name, accelerator, js, enabled) in configured(config) {
-        if let Some(binding) = parse(name, accelerator, js, enabled)? {
+    for (name, accelerator, id, enabled) in configured(config) {
+        if let Some(binding) = parse(name, accelerator, id, enabled)? {
             if let Some(other) = result
                 .iter()
                 .find(|other| enabled && other.enabled && other.shortcut == binding.shortcut)
@@ -122,14 +139,15 @@ pub fn check_changes(app: &AppHandle, current: &Config, next: &Config) -> Result
             .and_then(|p| p.get("globalShortcuts"))
             .cloned()
     };
-    if configured(current) == configured(next)
+    if current.local_shortcuts == next.local_shortcuts
+        && configured(current) == configured(next)
         && volume_shortcuts(current) == volume_shortcuts(next)
     {
         return Ok(());
     }
     let manager = app.global_shortcut();
     for binding in bindings(next)?.iter().filter(|binding| binding.enabled) {
-        if manager.is_registered(binding.shortcut) {
+        if local(next, binding.id) || manager.is_registered(binding.shortcut) {
             continue;
         }
         // Probe only new combinations; the running bindings stay untouched until restart.
@@ -147,11 +165,13 @@ pub fn check_changes(app: &AppHandle, current: &Config, next: &Config) -> Result
 
 pub fn register(app: &AppHandle, config: &Config) -> Vec<&'static str> {
     let mut failed = vec![];
-    for (name, accelerator, js, enabled) in configured(config) {
+    let mut local_items = vec![];
+    for (name, accelerator, id, enabled) in configured(config) {
         if !enabled {
             continue;
         }
-        match parse(name, accelerator, js, enabled) {
+        match parse(name, accelerator, id, enabled) {
+            Ok(Some(_)) if local(config, id) => local_items.push((name, accelerator, id)),
             Ok(Some(binding)) => match app.global_shortcut().register(binding.shortcut) {
                 Ok(()) => {
                     if let Ok(mut table) = table().lock() {
@@ -170,7 +190,32 @@ pub fn register(app: &AppHandle, config: &Config) -> Vec<&'static str> {
             }
         }
     }
+    if !local_items.is_empty() && local_menu(app, &local_items).is_err() {
+        failed.extend(local_items.iter().map(|x| x.0));
+    }
     failed
+}
+
+fn local_menu(app: &AppHandle, items: &[(&str, &str, &str)]) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, Submenu};
+    let Some(window) = crate::main_window(app) else {
+        return Ok(());
+    };
+    let menu = Menu::new(app)?;
+    let group = Submenu::new(app, "Mirlo", true)?;
+    for &(label, key, id) in items {
+        group.append(&MenuItem::with_id(
+            app,
+            format!("action-{id}"),
+            label,
+            true,
+            Some(key.trim()),
+        )?)?;
+    }
+    menu.append(&group)?;
+    window.set_menu(menu)?;
+    window.hide_menu()?;
+    Ok(())
 }
 
 pub fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
@@ -181,11 +226,11 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
         table
             .iter()
             .find(|binding| binding.shortcut == *shortcut)
-            .map(|binding| (binding.name, binding.js))
+            .map(|binding| (binding.name, binding.id))
     });
-    if let Some((name, js)) = action {
+    if let Some((name, id)) = action {
         log_info!("hotkey: {name}");
-        crate::eval_in_player(app, js);
+        crate::desktop::run(app, id);
     }
 }
 
@@ -317,5 +362,38 @@ mod tests {
             let config: Config = serde_json::from_value(invalid).unwrap();
             assert_eq!(bindings(&config).err().unwrap()["kind"], "invalid-shortcut");
         }
+    }
+
+    #[test]
+    fn local_keys_are_independent_and_conflicts_are_rejected() {
+        let base = Config::default();
+        let scoped=base.patched(json!({"desktop_shortcuts":{"mute":"Control+M"},"local_shortcuts":{"mute":true},"hotkeys_enabled":false})).unwrap();
+        assert_eq!(
+            bindings(&scoped)
+                .unwrap()
+                .iter()
+                .filter(|b| b.enabled)
+                .count(),
+            1
+        );
+        assert_ne!(active_bindings(&scoped), active_bindings(&base));
+        let duplicate = scoped
+            .patched(json!({"hotkeys_enabled":true,"media_shortcuts":{"next":"Ctrl+M"}}))
+            .unwrap();
+        assert_eq!(
+            bindings(&duplicate).err().unwrap()["kind"],
+            "duplicate-shortcut"
+        );
+        for patch in [
+            json!({"local_shortcuts":{"other":true}}),
+            json!({"desktop_shortcuts":{"mute":1}}),
+            json!({"login_resume":"yes"}),
+        ] {
+            assert!(base.patched(patch).is_err());
+        }
+        let remote = scoped.for_player(false, false);
+        assert!(
+            remote.get("desktop_shortcuts").is_none() && remote.get("local_shortcuts").is_none()
+        );
     }
 }

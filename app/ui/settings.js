@@ -24,6 +24,9 @@
     rows.push({element, category, enabled, text: normalized(element.textContent)});
   }
   const generalFields = [
+    ['autostart','Launch at login','General','now'],
+    ['start_hidden','Start hidden in the tray','General','now','Next launch'],
+    ['login_resume','Allow playback on login','Playback','now','Uses your normal restoration and autoplay preferences.'],
     ['hotkeys_enabled', 'Global media hotkeys', 'General', 'restart'],
     ['reduce_background_usage', 'Reduce background activity', 'General', 'now', 'After 30 seconds hidden or minimized with playback stopped, pause interface updates and free temporary resources.'],
     ['update_check', 'Check for updates on startup', 'General', 'now', 'Updates install only after you confirm.'],
@@ -75,7 +78,7 @@
     'shortcut-cleanup-failed': 'The shortcut check could not finish. Restart Mirlo before trying again.',
   };
   function saveError(error) {
-    if (!Object.hasOwn(shortcutErrors, error?.kind)) return String(error);
+    if (!Object.hasOwn(shortcutErrors, error?.kind)) return translate(String(error));
     return `${translate(error.action)}: ${translate(shortcutErrors[error.kind])}` +
       (error.other ? ` (${translate(error.other)})` : '');
   }
@@ -171,6 +174,36 @@
     }
   }
 
+  const volumeRefresh = [];
+  const eqRefresh = [];
+  function renderLink() {
+    const card = node('article', undefined, 'plugin');
+    const label = node('label', translate('YouTube Music link'), 'field');
+    const input = node('input');
+    input.type = 'url';
+    input.id = 'music-link';
+    input.placeholder = 'https://music.youtube.com/…';
+    input.maxLength = 4096;
+    input.autocomplete = 'off';
+    const button = node('button', translate('Open link'));
+    button.id = 'open-link';
+    async function open() {
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        await invoke('open_music_link', {link:input.value.trim()});
+        input.value = '';
+        status('');
+      } catch (_) { status(translate('Could not open the YouTube Music link.'),true); }
+      finally { button.disabled = false; }
+    }
+    button.addEventListener('click',open);
+    input.addEventListener('keydown',event => { if (event.key === 'Enter') open(); });
+    label.appendChild(input);
+    card.append(label,button);
+    addRow(card,'General',()=>true,true);
+  }
+
   function renderMediaShortcuts() {
     const article = node('article', undefined, 'plugin');
     article.id = 'media-shortcuts';
@@ -181,6 +214,25 @@
       ['play_pause', 'Play / pause', 'Ctrl+Alt+Space'],
       ['next', 'Next track', 'Ctrl+Alt+ArrowRight'],
       ['previous', 'Previous track', 'Ctrl+Alt+ArrowLeft'],
+      ['volumeUp', 'Volume up', ''],
+      ['volumeDown', 'Volume down', ''],
+      ['mute', 'Mute / unmute', ''],
+      ['back', 'Back 10 seconds', ''],
+      ['forward', 'Forward 10 seconds', ''],
+      ['copyLink', 'Copy song link', ''],
+      ['copyTitle', 'Copy title and artist', ''],
+      ['album', 'Open album', ''],
+      ['artist', 'Open artist', ''],
+      ['eq', 'Toggle equalizer', ''],
+      ['profile', 'Next EQ profile', ''],
+      ['extend', 'Add 10 min', ''],
+      ['lyrics', 'Show / hide lyrics', ''],
+      ['slower', 'Decrease speed', ''],
+      ['faster', 'Increase speed', ''],
+      ['favorite', 'Like song', ''],
+      ['privacy', 'Toggle discreet session', ''],
+      ['window', 'Show / hide Mirlo', ''],
+      ['settings', 'Open Settings', ''],
     ]) {
       const label = node('label', translate(title), 'field');
       const input = node('input');
@@ -190,17 +242,32 @@
       input.maxLength = 128;
       input.spellcheck = false;
       input.autocomplete = 'off';
-      const read = () => fullConfig.media_shortcuts?.[key] ?? fallback;
-      const patch = value => ({ media_shortcuts: { [key]: value.trim() } });
+      const volume = ['volumeUp','volumeDown'].includes(key);
+      const field = fallback ? 'media_shortcuts' : 'desktop_shortcuts';
+      const read = () => volume ? fullConfig.plugins['precise-volume']?.globalShortcuts?.[key] ?? '' :
+        fullConfig[field]?.[key] ?? fallback;
+      const patch = value => volume ? {plugins:{'precise-volume':{globalShortcuts:{[key]:value.trim()}}}} :
+        { [field]: { [key]: value.trim() } };
+      if (volume) {
+        input.dataset.path = 'globalShortcuts.' + key;
+        volumeRefresh.push(() => {input.value = read();});
+      }
       bind(input, read, patch, 'restart');
       label.appendChild(input);
-      options.appendChild(controls.shortcut(label,input,key,fallback,read,patch));
+      const widget = controls.shortcut(label,input,key,fallback,read,patch);
+      const scope = controls.select('scope-' + key,'Shortcut scope', [['global','Global'],['local','Player only']],
+        () => fullConfig.local_shortcuts?.[key] ? 'local':'global',
+        mode => ({local_shortcuts:{[key]:mode==='local'}}),'restart');
+      widget.appendChild(scope);
+      options.appendChild(widget);
     }
     article.appendChild(options);
+    article.appendChild(node('small', translate('Volume keys require Precise volume.')));
     article.appendChild(node('small', translate('Availability is checked when saving. Another app may claim the combination later. Global app shortcuts on Linux require X11.')));
     groups.get('General').plugins.appendChild(article);
     rows.push({ element: article, category: 'General',
-      text: normalized(article.textContent), enabled: () => !!fullConfig.hotkeys_enabled });
+      text: normalized(article.textContent), enabled: () => !!fullConfig.hotkeys_enabled ||
+        Object.values(fullConfig.local_shortcuts || {}).some(Boolean) });
   }
 
   function renderOption(plugin, option) {
@@ -248,7 +315,7 @@
 
   function renderPlugin(plugin) {
     const category = plugin.category;
-    const refreshers = [];
+    const refreshers = plugin.id === 'equalizer' ? eqRefresh : plugin.id === 'precise-volume' ? volumeRefresh : [];
     refreshGroup = refreshers;
     const article = node('article', undefined, 'plugin');
     article.dataset.plugin = plugin.id;
@@ -278,7 +345,7 @@
         return value?.applyOnce ? 'first' : value?.pauseOnStart === false ? 'later' : 'both';
       },mode=>({plugins:{[plugin.id]:{applyOnce:mode === 'first',pauseOnStart:mode !== 'later'}}}),'reload'));
     } else {
-      for (const option of plugin.options || []) options.appendChild(renderOption(plugin, option));
+      for (const option of plugin.options || []) if (option.path[0] !== 'globalShortcuts') options.appendChild(renderOption(plugin, option));
     }
     article.appendChild(options);
     if (plugin.id === 'equalizer') window.renderMirloEqualizer({
@@ -457,6 +524,7 @@
       controls.general();
       renderTimer();
       renderGeneral();
+      renderLink();
       renderMediaShortcuts();
       controls.diagnostics();
       for (const plugin of manifest) renderPlugin(plugin);
@@ -484,6 +552,15 @@
   document.addEventListener('visibilitychange', refreshWindow);
   window.addEventListener('focus', refreshWindow);
   window.addEventListener('mirlo:quick-settings', refreshWindow);
+  window.addEventListener('mirlo:desktop', async () => {
+    await saveQueue;
+    try {
+      const latest = await invoke('get_config');
+      fullConfig.plugins.equalizer = latest.plugins.equalizer;
+      eqRefresh.forEach(fn=>fn());
+      await refreshWindow();
+    } catch (_) { status(translate('Could not load settings.'),true); }
+  });
   el('restart').addEventListener('click', async () => {
     el('restart').disabled = true;
     await saveQueue;

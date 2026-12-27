@@ -44,6 +44,11 @@ pub struct Config {
     pub adblock: bool,
     /// Whether the global media hotkeys are registered.
     pub hotkeys_enabled: bool,
+    pub autostart: bool,
+    pub start_hidden: bool,
+    pub login_resume: bool,
+    pub desktop_shortcuts: BTreeMap<String, String>,
+    pub local_shortcuts: BTreeMap<String, bool>,
     /// Empty accelerator strings disable individual playback shortcuts.
     pub media_shortcuts: MediaShortcuts,
     /// Track-change toast notifications (shown only while the player window
@@ -85,6 +90,11 @@ impl Default for Config {
             version: CONFIG_VERSION,
             adblock: false,
             hotkeys_enabled: true,
+            autostart: false,
+            start_hidden: false,
+            login_resume: false,
+            desktop_shortcuts: BTreeMap::new(),
+            local_shortcuts: BTreeMap::new(),
             media_shortcuts: MediaShortcuts::default(),
             notifications: true,
             discord_rpc: true,
@@ -154,6 +164,9 @@ impl Config {
         for (key, value) in fields {
             match key.as_str() {
                 "adblock"
+                | "autostart"
+                | "start_hidden"
+                | "login_resume"
                 | "hotkeys_enabled"
                 | "notifications"
                 | "discord_rpc"
@@ -167,6 +180,20 @@ impl Config {
                 | "reduce_background_usage"
                     if value.is_boolean() => {}
                 "language" if matches!(value.as_str(), Some("es" | "en" | "system")) => {}
+                "desktop_shortcuts"
+                    if value.as_object().is_some_and(|m| {
+                        m.iter().all(|(k, v)| {
+                            crate::desktop::known(k) && v.as_str().is_some_and(|s| s.len() <= 128)
+                        })
+                    }) => {}
+                "local_shortcuts"
+                    if value.as_object().is_some_and(|m| {
+                        m.iter().all(|(k, v)| {
+                            (crate::desktop::known(k)
+                                || matches!(k.as_str(), "next" | "previous" | "play_pause"))
+                                && v.is_boolean()
+                        })
+                    }) => {}
                 "media_shortcuts"
                     if value.as_object().is_some_and(|m| {
                         m.iter().all(|(key, value)| {

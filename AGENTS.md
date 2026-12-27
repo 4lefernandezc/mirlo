@@ -11,6 +11,12 @@ Current version: **0.1.14** (Windows and Linux).
 
 Unreleased changes on the stable codebase
 
+- `startup.rs` handles opt-in Windows Run and Linux XDG login entries,
+  hidden launches and allowlisted YouTube Music links. Link input from
+  local Settings or the command line takes precedence over restoration.
+- `desktop.rs` shares tray and shortcut actions. Keep key assignments
+  native. Player-only bindings use window accelerators and never probe
+  system-wide availability. Keep volume assignments in Precise volume.
 - The native tray offers quick settings for background savings, discreet
   sessions and 15/30/60-minute timers. Full Settings remains a local WebView.
 - `background.rs` tracks playback and window state. After 30 seconds hidden
@@ -116,6 +122,8 @@ app/ui/                      Embedded Settings and recovery pages
 app/src-tauri/src/lib.rs      Shell, commands, tray, windows and hotkeys
 app/src-tauri/src/bridge.js   Player bridge and extension host
 app/src-tauri/src/background.rs  Background policy, timer and tray worker
+app/src-tauri/src/startup.rs  Login and link validation
+app/src-tauri/src/desktop.rs  Native actions and clipboard
 app/src-tauri/src/quick_settings.rs  Native tray preferences and timer presets
 app/src-tauri/src/config.rs   Configuration defaults, patches and persistence
 app/src-tauri/src/preferences.rs  Extension field validation
@@ -176,6 +184,10 @@ python3 tools/tests/test_linux_packaging.py
 python3 tools/tests/appimage-candidate/test_wrapper.py
 python3 -B tools/tests/test_updater_manifest.py
 ```
+
+With Mirlo closed, `./tools/tests/desktop.test.ps1` on Windows reuses
+the debug executable and a temporary profile for hidden login, restore and
+a local shortcut. It does not change the system login entry.
 
 The [application checks](app/README.md#checks) also cover GTK update
 confirmation and WebKitGTK audio, Settings and renderer tests under a virtual display.

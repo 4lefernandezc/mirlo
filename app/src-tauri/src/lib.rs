@@ -8,6 +8,7 @@ mod adblock;
 mod background;
 mod config;
 mod data_root;
+mod desktop;
 #[cfg(target_os = "windows")]
 mod dialog;
 mod discord;
@@ -24,6 +25,7 @@ mod preferences;
 mod quick_settings;
 mod session;
 mod sleep_timer;
+mod startup;
 mod updates;
 mod window_state;
 
@@ -47,7 +49,7 @@ struct AppState {
     config: Mutex<Config>,
     startup_language: String,
     session: Mutex<session::Session>,
-    startup_bindings: [String; 5],
+    startup_bindings: Vec<String>,
     player: Mutex<playback::PlayerState>,
     /// Saved playback to apply once after launch.
     resume_target: Mutex<Option<playback::PlaybackState>>,
@@ -165,6 +167,14 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let extend = MenuItem::with_id(
+        app,
+        "action-extend",
+        if es { "Añadir 10 min" } else { "Add 10 min" },
+        false,
+        None::<&str>,
+    )?;
+    let actions = desktop::menu(app, es)?;
     let (quick_menu, quick) = quick_settings::create(app, es)?;
     let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
@@ -174,7 +184,9 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
             &playback,
             &next,
             &timer,
+            &extend,
             &sep,
+            &actions,
             &quick_menu,
             &settings,
             &recovery,
@@ -187,6 +199,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         quick,
         playback,
         timer,
+        extend,
         recovery,
         updates: Default::default(),
     });
@@ -197,6 +210,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => open_settings_detached(app),
+            id if id.starts_with("action-") => desktop::run(app, &id[7..]),
             id if id.starts_with("quick-") => quick_settings::handle(app, id),
             "check-updates" => updates::check_now(app),
             "cancel-timer" => {
@@ -333,11 +347,14 @@ fn create_main_window(
     app: &tauri::App,
     config: &Config,
     profile_dir: &Path,
+    launch: startup::Launch,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let boot = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "language": locale::settings_language(),
         "config": {"adblock": config.adblock,"keepActive":config.keep_active},
+        "pauseLogin":launch.pause,
+        "loginBootUntil":sleep_timer::now_ms()+60_000,
         "sandboxFallback":session::sandbox_fallback(),
     });
     // The host checks session mode before evaluating any extension code.
@@ -356,6 +373,8 @@ fn create_main_window(
     let saved = window_state::load();
     window_state::seed(saved.clone());
     let mut builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, url)
+        .focused(!launch.hidden)
+        .visible(!launch.hidden)
         .title("Mirlo")
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
@@ -388,15 +407,19 @@ fn create_main_window(
     let window = builder.build()?;
     // Window state: maximize (the saved/default state) or keep the restored
     // placement when it still lands on a monitor.
-    match &saved {
-        Some(geometry) if !geometry.maximized => {
-            if !window_state::position_is_visible(&window) {
-                let _ = window.center();
+    if !launch.hidden {
+        match &saved {
+            Some(geometry) if !geometry.maximized => {
+                if !window_state::position_is_visible(&window) {
+                    let _ = window.center();
+                }
+            }
+            _ => {
+                let _ = window.maximize();
             }
         }
-        _ => {
-            let _ = window.maximize();
-        }
+    } else {
+        app.state::<AppState>().background.hidden(true);
     }
     // Network-level ad-block v1 on the WebView2 controller (Windows). The
     // handler is always registered and gated by the live `config.adblock`
@@ -404,7 +427,10 @@ fn create_main_window(
     adblock::install(&window);
     #[cfg(target_os = "windows")]
     disable_script_dialogs(&window);
-    offline::install(&window);
+    offline::install(
+        &window,
+        launch.link.unwrap_or_else(|| PLAYER_URL.to_owned()),
+    );
     // Windows media session (taskbar flyout, lock screen, media keys).
     media_controls::init(&window, app.handle().clone());
     // Linux desktop media controls (MPRIS); no-op on Windows.
@@ -541,7 +567,17 @@ fn get_player_config(state: tauri::State<'_, AppState>) -> Result<Value, String>
 
 fn store_config(app: &AppHandle, current: &mut Config, next: Config) -> Result<Config, Value> {
     hotkeys::check_changes(app, current, &next)?;
-    config::save(&next)?;
+    let login_changed = current.autostart != next.autostart;
+    if login_changed {
+        startup::register(next.autostart).map_err(|_| "Could not update login settings")?;
+    }
+    if let Err(err) = config::save(&next) {
+        if login_changed && startup::register(current.autostart).is_err() {
+            log_error!("startup: rollback failed");
+        }
+        return Err(err.into());
+    }
+
     let discreet = app
         .state::<AppState>()
         .session
@@ -858,6 +894,22 @@ fn report_player_state(
 }
 
 #[tauri::command]
+fn open_music_link(app: AppHandle, link: String) -> Result<(), String> {
+    let url = startup::music_link(&link).ok_or("Invalid music link")?;
+    let window = main_window(&app).ok_or("Missing player")?;
+    let target = url.parse().map_err(|_| "Invalid music link")?;
+    if let Ok(mut saved) = app.state::<AppState>().resume_target.lock() {
+        *saved = None;
+    }
+    window
+        .eval("window.__mirlo?.cancelResume()")
+        .map_err(|e| e.to_string())?;
+    window.navigate(target).map_err(|e| e.to_string())?;
+    focus_main_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
 fn reload_player(app: AppHandle) -> Result<(), String> {
     let window = main_window(&app).ok_or_else(|| "main window not available".to_string())?;
     window
@@ -979,6 +1031,15 @@ pub fn run() {
         // The single-instance plugin must be registered first: a second
         // launch focuses the existing window and exits.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(link) = startup::link_from(&args) {
+                if open_music_link(app.clone(), link).is_err() {
+                    log_error!("desktop: could not open link");
+                }
+                return;
+            }
+            if args.iter().any(|arg| arg == "--login") {
+                return;
+            }
             if args.iter().any(|arg| arg == "--safe-mode") {
                 let _ = change_mode(app, "safeMode", true);
             }
@@ -1009,8 +1070,12 @@ pub fn run() {
             }
             // "Continue where you left off": seed the resume target before the
             // window loads (applied after bridge-ready settles).
-            let resume_target = if config.resume_playback {
-                session::resume(&config, playback::load())
+            let launch = startup::Launch::new(&config, &std::env::args().collect::<Vec<_>>());
+            let resume_target = if config.resume_playback && launch.link.is_none() {
+                session::resume(&config, playback::load()).map(|mut song| {
+                    song.paused |= launch.pause;
+                    song
+                })
             } else {
                 None
             };
@@ -1029,7 +1094,7 @@ pub fn run() {
                 sleep_timer: Mutex::new(sleep_timer::SleepTimer::default()),
             });
 
-            create_main_window(app, &config, &config::profile_dir())?;
+            create_main_window(app, &config, &config::profile_dir(), launch)?;
 
             let failed = hotkeys::register(&handle, &config);
             if let Ok(mut session) = handle.state::<AppState>().session.lock() {
@@ -1059,6 +1124,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
+            open_music_link,
             get_player_config,
             set_plugin_config,
             lyrics_timing,

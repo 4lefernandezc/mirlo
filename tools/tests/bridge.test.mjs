@@ -63,7 +63,7 @@ function load({ plugins = {}, onWait, audioContext, clock, language, session = {
     createElement() { return { style: {}, click() { links.push(this.href); }, remove() {} }; },
   });
   const window = {
-    __MIRLO_BOOT__: { language },
+    __MIRLO_BOOT__: { language, pauseLogin:session.pauseLogin, loginBootUntil:Date.now()+60000 },
     fetch: async () => ({}),
     __TAURI_INTERNALS__: { async invoke(cmd, args) {
       if (cmd === 'get_player_config') { counts.reads++; return { plugins, ...session }; }
@@ -96,6 +96,44 @@ function load({ plugins = {}, onWait, audioContext, clock, language, session = {
   return { state, window, document, intervals, actions, links, messages, start, host, scan, counts,
     bridge: window.__mirlo, Events, Event, Video, preloaded, makeApi };
 }
+
+test('quiet login pauses only active playback until deliberate input',()=>{
+  const {state,preloaded,document,Event} = load({session:{pauseLogin:true}});
+  let stops = 0;
+  preloaded.pause = state.video.pause = () => stops++;
+  preloaded.fire('play');
+  state.video.fire('play');
+  document.dispatchEvent(new Event('keydown'));
+  state.video.fire('play');
+  assert.equal(stops,2);
+  document.dispatchEvent(new Event('mirlo:user-intent'));
+  state.video.fire('play');
+  assert.equal(stops,2);
+});
+
+test('desktop actions follow active media, clamp seeks and leave ads alone',()=>{
+  const {state,bridge,preloaded,Video} = load();
+  const action = id=>bridge.player.desktop(id);
+  state.video.currentTime = 198;
+  action('forward');
+  assert.equal(state.video.currentTime,200);
+  state.api.ad = true;
+  action('back');
+  assert.equal(state.video.currentTime,200);
+  state.api.ad = false;
+  state.video = new Video('next');
+  state.video.currentTime = 3;
+  action('back');
+  assert.equal(state.video.currentTime,0);
+  action('mute');
+  assert.equal(state.video.muted,true);
+  action('volumeDown');
+  assert.equal(state.video.volume,.95);
+  state.video.playbackRate = 1;
+  action('faster');
+  assert.equal(state.video.playbackRate,1.25);
+  assert.equal(preloaded.volume,1);
+});
 
 test('configuration refreshes install neither duplicate intervals nor extra event wrappers', async () => {
   const { bridge, intervals, Events, Event } = load();
@@ -505,6 +543,44 @@ test('recovery mode bypasses even registration-time CSS and keeps playback avail
   bridge.player.seek(8);
   assert.deepEqual(actions,[['saved','seek',8]]);
   for (const name of ['setConfig','restart','reload','getPath']) assert.equal(bridge[name],undefined);
+});
+
+test('tray EQ activates an initially disabled graph and respects recovery', async () => {
+  for (const safeMode of [false,true]) {
+    const fixture = audioFixture();
+    const {bridge,host,start} = load({...fixture,session:{safeMode},plugins:{equalizer:{enabled:false}}});
+    await start();
+    bridge.applyEqualizer({enabled:true,preamp:-3});
+    await settle();
+    if (safeMode) assert.equal(fixture.edges.size,0);
+    else {
+      assert.equal(host.get('equalizer').appliedFilters.length,1);
+      bridge.applyEqualizer({enabled:true,bypass:true});
+      assert.deepEqual(fixture.edges,new Set(['A → input','input → out']));
+    }
+  }
+});
+
+test('desktop navigation uses official links and likes never undo a previous rating',()=>{
+  const {bridge,document,state} = load();
+  const original = document.querySelector.bind(document);
+  const clicks = [];
+  let liked = false;
+  document.querySelector = selector => {
+    if (selector === 'ytmusic-player-bar .byline') return {querySelector:s=>({
+      click:()=>clicks.push(s.includes('channel')?'artist':'album')
+    })};
+    if (selector.includes('like-button-renderer')) return {
+      getAttribute:()=>liked?'LIKE':'INDIFFERENT',
+      querySelector:()=>({click(){liked=true; clicks.push('like');}}),
+    };
+    return original(selector);
+  };
+  for (const action of ['album','artist','favorite','favorite']) bridge.player.desktop(action);
+  liked = false;
+  state.api.ad = true;
+  bridge.player.desktop('favorite');
+  assert.deepEqual(clicks,['album','artist','like']);
 });
 
 test('live EQ combines five bands and preamp, compares original audio and restores processing', async () => {

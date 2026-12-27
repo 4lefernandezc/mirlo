@@ -171,7 +171,56 @@
     document.dispatchEvent(new Event('mirlo:user-intent'));
   };
 
+  // A login launch may restore a position, but must not start unattended audio.
+  if (boot.pauseLogin && Date.now() <= boot.loginBootUntil) {
+    const release = event => {
+      if (!event.isTrusted && event.type !== 'mirlo:user-intent') return;
+      document.removeEventListener('play', guard, true);
+      for (const name of inputs) document.removeEventListener(name, release, true);
+    };
+    const inputs = ['keydown','pointerdown','mirlo:user-intent'];
+    const guard = event => {
+      if (event.target === findVideo()) event.target.pause();
+    };
+    document.addEventListener('play', guard, true);
+    for (const name of inputs) document.addEventListener(name, release, true);
+  }
+
   const player = {
+    desktop(action) {
+      const video = findVideo();
+      const api = q('#movie_player');
+      if (action === 'lyrics') {
+        if (startedPlugins.has('synced-lyrics')) pluginRegistry.get('synced-lyrics')?.togglePanel();
+        return;
+      }
+      if (action === 'album' || action === 'artist') {
+        const selector = action === 'album' ? 'a[href*="/browse/MPRE"]' :
+          'a[href*="/channel/"], a[href*="/browse/UC"]';
+        q('ytmusic-player-bar .byline')?.querySelector(selector)?.click();
+        return;
+      }
+      if (!video) return;
+      if (action === 'volumeUp' || action === 'volumeDown') {
+        const up = action === 'volumeUp';
+        const volume = pluginRegistry.get('precise-volume');
+        if (startedPlugins.has('precise-volume') && volume?.api) volume.changeVolume(up);
+        else video.volume = Math.max(0, Math.min(1, video.volume + (up ? .05 : -.05)));
+      } else if (action === 'mute') {
+        video.muted = !video.muted;
+      } else if (action === 'forward' || action === 'back') {
+        if (Number.isFinite(video.duration) && !api?.classList?.contains('ad-showing'))
+          this.seek(Math.max(0, Math.min(video.duration, video.currentTime + (action === 'forward' ? 10 : -10))));
+      } else if (action === 'faster' || action === 'slower') {
+        const rate = Math.max(.25, Math.min(2, video.playbackRate + (action === 'faster' ? .25 : -.25)));
+        if (api?.setPlaybackRate) api.setPlaybackRate(rate);
+        else video.playbackRate = rate;
+      } else if (action === 'favorite' && !api?.classList?.contains('ad-showing')) {
+        const like = q('ytmusic-player-bar ytmusic-like-button-renderer');
+        if (like && like.getAttribute('like-status') !== 'LIKE')
+          like.querySelector('#button-shape-like button[aria-pressed="false"], #like[aria-pressed="false"]')?.click();
+      }
+    },
     playPause() {
       noteUserIntent();
       const b = q('#play-pause-button');
@@ -1005,6 +1054,12 @@
     setAdblock,
     setIdle,
     applyEqualizer(settings) {
+      if (config.safeMode) return;
+      config.plugins.equalizer = settings || {};
+      if (settings?.enabled && !activePlugins.has('equalizer')) {
+        startPlugin('equalizer');
+        return;
+      }
       const eq = pluginRegistry.get('equalizer');
       if (eq && activePlugins.has('equalizer') && settings?.enabled !== false) {
         eq.onConfigChange({ ...eq.defaults, ...settings });

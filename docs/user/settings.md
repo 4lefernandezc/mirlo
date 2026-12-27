@@ -1,6 +1,6 @@
 # Settings and sleep timer
 
-Desktop integration, background activity and tray quick settings are [unreleased](../../CHANGELOG.md#unreleased).
+Desktop integration, smart pause, extended sessions, A-B loops and background savings are [unreleased](../../CHANGELOG.md#unreleased).
 
 Open Settings with the sliders button in the player, from the tray menu or
 with `mirlo.exe --settings`.
@@ -69,6 +69,54 @@ signal. Ad blocking is off by default.
 
 Startup update checks are enabled by default. Windows also enables Discord
 presence and background track notifications by default. Linux hides both.
+
+## Smart pause
+
+In **Playback → Smart pause**, choose when Mirlo should pause. All options
+start off. Each resume switch requires its corresponding pause switch.
+
+| Pause trigger | Optional resume condition |
+| --- | --- |
+| Desktop lock | Unlock |
+| System sleep | Wake |
+| Change of default audio output | Return to the original output |
+
+Wired or Bluetooth headphones are covered when their connection changes the
+reported output. Changing outputs manually can also trigger a pause. Windows
+uses default playback device events. Linux depends on desktop screen saver
+and sleep signals and the output devices visible to WebKitGTK. Mirlo does
+not request microphone access. Some desktops report screen saver activation
+without locking, or expose no distinct output device IDs.
+
+If several events overlap, all must clear before playback can resume.
+Mirlo leaves a manually paused track alone. A new track, player input,
+changing these preferences or an expired sleep timer cancels a pending
+resume. The service may also prevent automatic playback.
+
+## Extended sessions
+
+**Playback → Restore playlist and playback options** includes the list ID
+and position, playback speed, shuffle and repeat when available. An album
+can be restored when the player exposes its list. Mirlo tries the song
+alone if the saved list cannot be opened. A generated queue or a list that
+has since changed may differ. **Reopen the last supported section** returns
+to Home, Explore, Library or its playlists, albums, songs or artists pages.
+Both options are off by default and require playback restoration.
+
+**Recover previous session** opens the saved track in pause using the
+snapshot read when Mirlo started, even if another track has since played.
+The button requires a saved session, restoration enabled at launch and now,
+and discreet mode off. User input can interrupt recovery.
+
+## Loop a segment
+
+Open **A–B** in the player, use **Tray → Player** or assign shortcuts
+under **General → Playback shortcuts**. Mark A at the start, then B at
+least half a second later. Marking B returns to A. Clear the loop to
+continue normally. Loop timing follows media updates and can vary slightly.
+A new A replaces both points. Points clear on an ad, a track or media
+change, reload or entering discreet mode. An end-of-track timer clears
+the loop and prevents new marks until the timer ends or is cancelled.
 
 ## Session privacy and recovery
 

@@ -9,6 +9,7 @@
   async function refreshRuntime() {
     runtime = await invoke('get_settings_runtime');
     pendingReload = runtime.reloadPending ?? pendingReload;
+    updateRecovery();
     const savings = el('reduce_background_usage');
     if (savings && !savings.disabled && typeof runtime.reduceBackgroundUsage === 'boolean') {
       fullConfig.reduce_background_usage = runtime.reduceBackgroundUsage;
@@ -26,6 +27,8 @@
   const generalFields = [
     ['autostart','Launch at login','General','now'],
     ['start_hidden','Start hidden in the tray','General','now','Next launch'],
+    ['restore_context','Restore playlist and playback options','Playback','now','Restore list position, speed, shuffle and repeat when the player provides them.'],
+    ['restore_section','Reopen the last supported section','Playback','now','Open the session saved before this launch in pause. Requires restoration and a saved track.'],
     ['login_resume','Allow playback on login','Playback','now','Uses your normal restoration and autoplay preferences.'],
     ['hotkeys_enabled', 'Global media hotkeys', 'General', 'restart'],
     ['reduce_background_usage', 'Reduce background activity', 'General', 'now', 'After 30 seconds hidden or minimized with playback stopped, pause interface updates and free temporary resources.'],
@@ -110,7 +113,7 @@
         if (apply === 'reload') pendingReload = true;
         // The native assignments survive a player reload and closing Settings.
         // A runtime query failure must never roll back an already saved field.
-        if (resetId || apply === 'restart' || patch.plugins?.['precise-volume']?.enabled !== undefined) {
+        if (resetId || patch.resume_playback !== undefined || apply === 'restart' || patch.plugins?.['precise-volume']?.enabled !== undefined) {
           try {
             await refreshRuntime();
           } catch (_) {
@@ -176,6 +179,52 @@
 
   const volumeRefresh = [];
   const eqRefresh = [];
+  function updateRecovery() {
+    const button = el('restore-session');
+    if (button) button.disabled = !runtime.canRestore || runtime.discreet || fullConfig.resume_playback === false;
+  }
+
+  function renderPlaybackTools() {
+    const card = node('article',undefined,'plugin');
+    card.append(node('strong',translate('Smart pause')),node('p',translate('Only resume a track paused by Mirlo. Desktop and audio signals depend on system support.'),'desc'));
+    const grid = node('div',undefined,'options');
+    const keys = [
+      ['pause_lock','Pause when the session locks'],
+      ['resume_unlock','Resume after unlock'],
+      ['pause_sleep','Pause before sleep'],
+      ['resume_wake','Resume after wake'],
+      ['pause_output','Pause when audio output changes'],
+      ['resume_output','Resume on return to the original output'],
+    ];
+    for (const [key,title] of keys) {
+      const field = node('label',undefined,'field inline');
+      const input = node('input');
+      input.id = key;
+      input.type = 'checkbox';
+      bind(input,()=>!!fullConfig[key],value=>({[key]:value}),'now');
+      field.append(input,node('span',translate(title)));
+      grid.appendChild(field);
+    }
+    card.appendChild(grid);
+    addRow(card,'Playback',()=>keys.some(([key])=>fullConfig[key]),true);
+
+    const recovery = node('article',undefined,'plugin');
+    const button = node('button',translate('Recover previous session'));
+    button.id = 'restore-session';
+    button.addEventListener('click',async()=>{
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        await saveQueue;
+        await invoke('restore_session');
+      } catch (_) { status(translate('Could not request session recovery.'),true); }
+      finally { updateRecovery(); }
+    });
+    recovery.append(button,node('p',translate('Open the session saved before this launch in pause. Requires restoration and a saved track.'),'desc'));
+    addRow(recovery,'Playback',()=>!!runtime.canRestore,true);
+    updateRecovery();
+  }
+
   function renderLink() {
     const card = node('article', undefined, 'plugin');
     const label = node('label', translate('YouTube Music link'), 'field');
@@ -216,6 +265,9 @@
       ['previous', 'Previous track', 'Ctrl+Alt+ArrowLeft'],
       ['volumeUp', 'Volume up', ''],
       ['volumeDown', 'Volume down', ''],
+      ['markA','Set point A',''],
+      ['markB','Set point B',''],
+      ['clearAB','Clear A-B loop',''],
       ['mute', 'Mute / unmute', ''],
       ['back', 'Back 10 seconds', ''],
       ['forward', 'Forward 10 seconds', ''],
@@ -525,6 +577,7 @@
       renderTimer();
       renderGeneral();
       renderLink();
+      renderPlaybackTools();
       renderMediaShortcuts();
       controls.diagnostics();
       for (const plugin of manifest) renderPlugin(plugin);

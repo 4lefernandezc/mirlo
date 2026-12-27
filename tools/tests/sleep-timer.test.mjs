@@ -16,6 +16,7 @@ function load() {
   let active = video;
   let now = 10_000;
   const timer = vm.runInNewContext(`${bridge.slice(start, end)}\ncreateSleepTimer()`, {
+    abandonPause() {}, loop:null,
     findVideo: () => active,
     q: () => ({ pauseVideo() { video.paused = true; } }),
     player: { state: () => state },

@@ -39,6 +39,8 @@ windows = { version = "0.62", features = [
     "Data_Xml_Dom",
     "Foundation",
     "Media",
+    "Media_Devices",
+    "Win32_System_RemoteDesktop",
     "Storage_Streams",
     "UI_Notifications",
     "Win32_Security",

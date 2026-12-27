@@ -4,6 +4,7 @@
 //! injected bridge, the settings store, global hotkeys, single-instance
 //! behavior and the tray icon. See `docs/architecture.md`.
 
+mod activity;
 mod adblock;
 mod background;
 mod config;
@@ -52,6 +53,7 @@ struct AppState {
     startup_bindings: Vec<String>,
     player: Mutex<playback::PlayerState>,
     /// Saved playback to apply once after launch.
+    previous_session: Option<playback::PlaybackState>,
     resume_target: Mutex<Option<playback::PlaybackState>>,
     /// When the latest `bridge-ready` arrived (the resume waits for the
     /// page to settle: YouTube Music can reload it during boot).
@@ -464,6 +466,7 @@ fn get_settings_runtime(state: tauri::State<'_, AppState>) -> Result<Value, Stri
     Ok(serde_json::json!({
         "windows": cfg!(windows),
         "restartPending": restart_pending,
+        "canRestore":config.resume_playback && !session.discreet && state.previous_session.is_some(),
         "reduceBackgroundUsage": config.reduce_background_usage,
         "reloadPending": session.reload_pending,
         "safeMode": session.safe,
@@ -594,6 +597,21 @@ fn store_config(app: &AppHandle, current: &mut Config, next: Config) -> Result<C
             app,
             &format!("window.__mirlo?.setKeepActive({})", next.keep_active),
         );
+    }
+    if current.playback_options() != next.playback_options() {
+        activity::configure(&next);
+        eval_in_player(
+            app,
+            &format!(
+                "window.__mirlo?.configurePlayback({})",
+                next.playback_options()
+            ),
+        );
+        if let Ok(mut guard) = app.state::<AppState>().resume_target.lock() {
+            if let Some(target) = guard.as_mut() {
+                target.limit(next.restore_context, next.restore_section);
+            }
+        }
     }
     if current.resume_playback && !next.resume_playback {
         if let Ok(mut target) = app.state::<AppState>().resume_target.lock() {
@@ -818,7 +836,20 @@ fn report_player_state(
     // Mirror the playback state to disk (throttled) so "continue where you
     // left off" survives even a hard kill; the close path writes the final
     // state.
-    let enabled = state.config.lock().is_ok_and(|c| c.resume_playback);
+    let (enabled, context, section) = state
+        .config
+        .lock()
+        .map(|c| (c.resume_playback, c.restore_context, c.restore_section))
+        .unwrap_or_default();
+    let mut data = data;
+    if let Some(obj) = data.as_object_mut() {
+        if !context {
+            obj.remove("context");
+        }
+        if !section {
+            obj.remove("section");
+        }
+    }
     if let Ok(session) = state.session.lock() {
         let snapshot = state.player.lock().ok().and_then(|mut player| {
             let refresh = player.tray_changed(&kind, &data);
@@ -886,11 +917,36 @@ fn report_player_state(
             if let Ok(json) = serde_json::to_string(&target) {
                 eval_in_player(
                     &app_handle,
-                    &format!("window.__mirlo && window.__mirlo.resumePlayback({json})"),
+                    &format!("if (location.origin === 'https://music.youtube.com') window.__mirlo?.resumePlayback({json})"),
                 );
             }
         });
     }
+}
+
+#[tauri::command]
+fn restore_session(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let mut target = {
+        let config = state
+            .config
+            .lock()
+            .map_err(|_| "configuration unavailable")?;
+        if !state.session.lock().is_ok_and(|s| !s.discreet) {
+            return Err("private session".into());
+        }
+        session::resume(&config, state.previous_session.clone()).ok_or("no saved session")?
+    };
+    target.paused = true;
+    *state
+        .resume_target
+        .lock()
+        .map_err(|_| "resume unavailable")? = None;
+    let json = serde_json::to_string(&target).map_err(|_| "invalid session")?;
+    focus_main_window(&app);
+    main_window(&app)
+        .ok_or("missing player")?
+        .eval(format!("if (location.origin === 'https://music.youtube.com') window.__mirlo?.resumePlayback({json},true)"))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -933,11 +989,11 @@ fn restart_app(app: AppHandle) {
 /// Writes the final playback state (close/restart paths) when the
 /// "resume playback" option is enabled.
 fn save_playback(app_state: &AppState) {
-    let enabled = app_state
+    let (enabled, context, section) = app_state
         .config
         .lock()
-        .map(|c| c.resume_playback)
-        .unwrap_or(false);
+        .map(|c| (c.resume_playback, c.restore_context, c.restore_section))
+        .unwrap_or_default();
     let Ok(session) = app_state.session.lock() else {
         return;
     };
@@ -949,7 +1005,8 @@ fn save_playback(app_state: &AppState) {
         .lock()
         .ok()
         .and_then(|player| player.resumable.clone());
-    if let Some(playback_state) = last {
+    if let Some(mut playback_state) = last {
+        playback_state.limit(context, section);
         playback::save(&playback_state);
     }
 }
@@ -1071,8 +1128,9 @@ pub fn run() {
             // "Continue where you left off": seed the resume target before the
             // window loads (applied after bridge-ready settles).
             let launch = startup::Launch::new(&config, &std::env::args().collect::<Vec<_>>());
+            let previous_session = config.resume_playback.then(playback::load).flatten();
             let resume_target = if config.resume_playback && launch.link.is_none() {
-                session::resume(&config, playback::load()).map(|mut song| {
+                session::resume(&config, previous_session.clone()).map(|mut song| {
                     song.paused |= launch.pause;
                     song
                 })
@@ -1088,6 +1146,7 @@ pub fn run() {
                 config: Mutex::new(config.clone()),
                 startup_bindings: hotkeys::active_bindings(&config),
                 player: Mutex::new(playback::PlayerState::default()),
+                previous_session,
                 resume_target: Mutex::new(resume_target),
                 bridge_ready_at: Mutex::new(None),
                 resume_attempts: Mutex::new(0),
@@ -1101,6 +1160,8 @@ pub fn run() {
                 session.failed_keys = failed;
             }
             create_tray(app)?;
+            activity::configure(&config);
+            activity::install(&handle);
             background::start(handle.clone(), wakeups);
 
             // `mirlo.exe --settings` opens the settings window directly
@@ -1125,6 +1186,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             open_music_link,
+            restore_session,
             get_player_config,
             set_plugin_config,
             lyrics_timing,

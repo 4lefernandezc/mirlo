@@ -11,6 +11,14 @@ Current version: **0.1.14** (Windows and Linux).
 
 Unreleased changes on the stable codebase
 
+- `activity.rs` delivers optional desktop lock, sleep and Windows output
+  events. The bridge resumes only its own pause on the same active media
+  once all holds have cleared. Linux output monitoring uses devicechange.
+- Extended session data and section recovery are opt-in. Keep the previous
+  launch snapshot independent of ongoing saves. Only local Settings can
+  request `restore_session`. Respect discreet mode, ads and input cancellation.
+- A-B points belong to one active media element and track. Clear on change,
+  ad, reload or end-of-track timer. Use media events without polling.
 - `startup.rs` handles opt-in Windows Run and Linux XDG login entries,
   hidden launches and allowlisted YouTube Music links. Link input from
   local Settings or the command line takes precedence over restoration.
@@ -121,6 +129,7 @@ on restart. Current verification limits are listed in
 app/ui/                      Embedded Settings and recovery pages
 app/src-tauri/src/lib.rs      Shell, commands, tray, windows and hotkeys
 app/src-tauri/src/bridge.js   Player bridge and extension host
+app/src-tauri/src/activity.rs    Lock, sleep and default output signals
 app/src-tauri/src/background.rs  Background policy, timer and tray worker
 app/src-tauri/src/startup.rs  Login and link validation
 app/src-tauri/src/desktop.rs  Native actions and clipboard
@@ -187,7 +196,9 @@ python3 -B tools/tests/test_updater_manifest.py
 
 With Mirlo closed, `./tools/tests/desktop.test.ps1` on Windows reuses
 the debug executable and a temporary profile for hidden login, restore and
-a local shortcut. It does not change the system login entry.
+a local shortcut. Add `-SmartPause` for local silent audio, simulated
+lock and power messages and repeated A-B seeks. It does not change the
+system login entry, lock the desktop or suspend the computer.
 
 The [application checks](app/README.md#checks) also cover GTK update
 confirmation and WebKitGTK audio, Settings and renderer tests under a virtual display.

@@ -86,6 +86,28 @@ controls, entering a discreet session or disabling resume. Early cancellation
 also disarms later retries. The startup policy can force the saved track to
 open paused while preserving its position.
 
+## Playback events and extended recovery
+
+`activity.rs` receives Windows session and power messages on the player
+window and subscribes to WinRT default render device changes. Output IDs
+are compared using process-local tokens. The Linux shell subscribes to
+login1 sleep and desktop screen saver signals over D-Bus. When enabled,
+the Linux bridge reacts to media device changes and compares the first
+exposed output. Signal availability varies across desktops and devices.
+
+The bridge associates a smart pause with one video element, source and
+track ID. Unlock, wake and reconnection release separate holds. A pending
+resume cannot override manual input, replacement media or timer expiry.
+A-B points share the identity checks and use active media time updates.
+
+`playback.json` accepts older snapshots. Optional context fields are
+bounded at ingestion. Section recovery uses an allowlist that excludes
+search strings. The shell retains the startup snapshot separately from the
+periodic mirror for the Settings-only `restore_session` command. Manual
+recovery forces pause. A generation check prevents an earlier retry loop
+from taking over. List positions in watch links are one-based. Queue
+options are applied only when supported and after verifying the track.
+
 ## Desktop startup
 
 `startup.rs` registers the current executable with `--login` in the current

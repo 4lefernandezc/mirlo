@@ -1,5 +1,6 @@
 #Requires -Version 7.4
 # Run from the repository root with a debug build. No login entry is installed.
+param([switch]$SmartPause)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Requires Windows with WebView2.' }
 if (Get-Process -Name mirlo -ErrorAction SilentlyContinue) { throw 'Close Mirlo first.' }
@@ -26,6 +27,24 @@ try {
         PassThru = $true
         WindowStyle = 'Hidden'
     }
+    if ($SmartPause) {
+        # Only replace the selector and song identity in this disposable renderer.
+        $source = $launch.Environment.MIRLO_DEV_SRC
+        $copy = Join-Path $dir.FullName 'renderer'
+        $null = [IO.Directory]::CreateDirectory((Join-Path $copy 'src'))
+        Copy-Item -LiteralPath (Join-Path $source 'plugins') -Destination $copy -Recurse
+        $bridge = [IO.File]::ReadAllText((Join-Path $source 'src/bridge.js'))
+        $bridge = $bridge.Replace('const findVideo = () => ', 'const findVideo = () => mirloTestMedia || ')
+        $bridge = $bridge.Replace('function mediaIdentity() {', "function mediaIdentity() { if (mirloTestMedia) return 'fixture';")
+        $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'silent-playback.js'))
+        $fixture = $fixture.Replace('await media.play();', @'
+        media.addEventListener('seeked', () => mark('loop-seek'));
+        await media.play();
+        media.addEventListener('playing', () => mark('resumed'));
+'@)
+        [IO.File]::WriteAllText((Join-Path $copy 'src/bridge.js'), "let mirloTestMedia;`n$bridge`n$fixture")
+        $launch.Environment.MIRLO_DEV_SRC = $copy
+    }
     @{
         version = 4
         hotkeys_enabled = $false
@@ -33,8 +52,14 @@ try {
         notifications = $false
         discord_rpc = $false
         start_hidden = $true
-        desktop_shortcuts = @{ window = 'F8' }
-        local_shortcuts = @{ window = $true }
+        login_resume = [bool]$SmartPause
+        pause_lock = [bool]$SmartPause
+        resume_unlock = [bool]$SmartPause
+        pause_sleep = [bool]$SmartPause
+        resume_wake = [bool]$SmartPause
+        plugins = @{ 'disable-autoplay' = @{ enabled = $false } }
+        desktop_shortcuts = @{ window = 'F8'; markA = 'F6'; markB = 'F7' }
+        local_shortcuts = @{ window = $true; markA = $true; markB = $true }
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir.FullName 'config.json')
     $player = Start-Process @launch -ArgumentList '--login'
     for ($i = 0; $i -lt 60; $i++) {
@@ -53,6 +78,36 @@ try {
     $player.Refresh()
     $window = $player.MainWindowHandle
     if ($window -eq [IntPtr]::Zero -or $player.MainWindowTitle -like '*-siw') { throw 'Restore failed.' }
+    if ($SmartPause) {
+        function Wait-MirloEvent([string]$Name) {
+            for ($i = 0; $i -lt 80; $i++) {
+                if (Select-String -LiteralPath $log -Quiet -SimpleMatch "state: benchmark-$Name") { return }
+                Start-Sleep -Milliseconds 100
+            }
+            throw "Missing media event $Name."
+        }
+        Wait-MirloEvent 'playing-1'
+        # Simulate overlapping session and power notifications only on this HWND.
+        if (![MirloKeys]::PostMessage($window,0x02B1,7,0)) { throw 'Lock dispatch failed.' }
+        Wait-MirloEvent 'paused'
+        if (![MirloKeys]::PostMessage($window,0x218,4,0)) { throw 'Sleep dispatch failed.' }
+        if (![MirloKeys]::PostMessage($window,0x02B1,8,0)) { throw 'Unlock dispatch failed.' }
+        Start-Sleep -Milliseconds 500
+        if (Select-String -LiteralPath $log -Quiet -SimpleMatch 'benchmark-resumed') { throw 'Resumed too soon.' }
+        if (![MirloKeys]::PostMessage($window,0x218,18,0)) { throw 'Wake dispatch failed.' }
+        Wait-MirloEvent 'resumed'
+        if (![MirloKeys]::PostMessage($window,256,117,1)) { throw 'A dispatch failed.' }
+        Start-Sleep -Seconds 1
+        if (![MirloKeys]::PostMessage($window,256,118,1)) { throw 'B dispatch failed.' }
+        Wait-MirloEvent 'loop-seek'
+        for ($i = 0; $i -lt 60; $i++) {
+            $seeks = @(Select-String -LiteralPath $log -SimpleMatch 'state: benchmark-loop-seek')
+            if ($seeks.Count -ge 3) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($seeks.Count -lt 3) { throw 'Playback did not loop back to A twice.' }
+        Write-Host 'Overlapping lock and sleep, resume and repeated A-B seeks passed.'
+    }
     # Send WM_KEYDOWN for F8 only to the isolated player window.
     if (![MirloKeys]::PostMessage($window,256,119,1)) { throw 'Key dispatch failed.' }
     Start-Sleep -Seconds 2

@@ -7,6 +7,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "get_config",
             "open_music_link",
+            "restore_session",
             "get_player_config",
             "set_plugin_config",
             "lyrics_timing",

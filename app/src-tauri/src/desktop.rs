@@ -9,6 +9,9 @@ use tauri::{
 pub const ACTIONS: &[(&str, &str, &str)] = &[
     ("volumeUp", "Volume up", "Subir volumen"),
     ("volumeDown", "Volume down", "Bajar volumen"),
+    ("markA", "Set point A", "Marcar punto A"),
+    ("markB", "Set point B", "Marcar punto B"),
+    ("clearAB", "Clear A-B loop", "Quitar bucle A-B"),
     ("mute", "Mute / unmute", "Silenciar / activar sonido"),
     ("back", "Back 10 seconds", "Retroceder 10 segundos"),
     ("forward", "Forward 10 seconds", "Avanzar 10 segundos"),

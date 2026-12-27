@@ -72,6 +72,14 @@ pub struct Config {
     /// next launch.
     pub resume_playback: bool,
     pub resume_paused: bool,
+    pub pause_lock: bool,
+    pub pause_sleep: bool,
+    pub pause_output: bool,
+    pub resume_unlock: bool,
+    pub resume_wake: bool,
+    pub resume_output: bool,
+    pub restore_context: bool,
+    pub restore_section: bool,
     pub language: String,
     pub tray_title: bool,
     pub keep_active: bool,
@@ -104,6 +112,14 @@ impl Default for Config {
             close_to_tray: true,
             resume_playback: true,
             resume_paused: false,
+            pause_lock: false,
+            pause_sleep: false,
+            pause_output: false,
+            resume_unlock: false,
+            resume_wake: false,
+            resume_output: false,
+            restore_context: false,
+            restore_section: false,
             language: "system".into(),
             tray_title: false,
             keep_active: true,
@@ -139,6 +155,15 @@ impl Config {
         Ok(next)
     }
 
+    pub fn playback_options(&self) -> Value {
+        serde_json::json!({
+        "lock":self.pause_lock,"sleep":self.pause_sleep,"output":self.pause_output,
+        "unlock":self.resume_unlock,"wake":self.resume_wake,"reconnect":self.resume_output,
+        "context":self.resume_playback && self.restore_context, "section":self.resume_playback && self.restore_section,
+        "webOutputs":cfg!(target_os="linux")
+        })
+    }
+
     pub fn for_player(&self, discreet: bool, safe: bool) -> Value {
         let mut plugins = self.plugins.clone();
         for (id, key) in [
@@ -153,7 +178,7 @@ impl Config {
             plugins.clear();
         }
         serde_json::json!({"plugins":plugins, "adblock":self.adblock, "keepActive": self.keep_active,
-            "discreet":discreet, "safeMode":safe})
+            "discreet":discreet, "safeMode":safe,"playback":self.playback_options()})
     }
 
     /// Merge only fields editable by the local settings page, not stale snapshots.
@@ -175,6 +200,14 @@ impl Config {
                 | "close_to_tray"
                 | "resume_playback"
                 | "resume_paused"
+                | "pause_lock"
+                | "pause_sleep"
+                | "pause_output"
+                | "resume_unlock"
+                | "resume_wake"
+                | "resume_output"
+                | "restore_context"
+                | "restore_section"
                 | "tray_title"
                 | "keep_active"
                 | "reduce_background_usage"

@@ -115,6 +115,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
       delete backend.config.plugins[args.pluginId];
       return copy(backend.config);
     }
+    if (cmd === 'restore_session') {backend.recovered=true;return;}
     if (cmd === 'open_music_link') {
       if (backend.linkError) throw Error();
       backend.opened = args.link;
@@ -192,6 +193,25 @@ test('Spanish covers every manifest label and value; unsupported languages fall 
   assert.equal(other.document.documentElement.lang, 'en');
   assert.equal(other.document.title, 'Mirlo - Settings');
   assert.match(other.plugin('precise-volume').textContent, /Precise volume/);
+});
+
+test('smart pause and session controls are opt-in with discreet recovery blocked',async()=>{
+  const runtime={windows:true,canRestore:true};
+  const {document,backend,window}=await load('es',runtime);
+  for(const key of ['pause_lock','pause_sleep','pause_output','resume_unlock','resume_wake','resume_output','restore_context','restore_section']){
+    const control=document.getElementById(key);
+    assert.equal(control.checked,false);
+    control.checked=true;
+    await control.fire('change');
+    assert.equal(backend.config[key],true);
+  }
+  const restore=document.getElementById('restore-session');
+  await restore.fire('click');
+  assert.equal(backend.recovered,true);
+  runtime.discreet=true;
+  await window.onfocus();
+  assert.equal(restore.disabled,true);
+  for(const key of ['markA','markB','clearAB'])assert.ok(document.getElementById('shortcut-'+key));
 });
 
 test('desktop fields use independent patches and only clear successful links',async()=>{

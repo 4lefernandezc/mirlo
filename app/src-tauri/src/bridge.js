@@ -186,8 +186,200 @@
     for (const name of inputs) document.addEventListener(name, release, true);
   }
 
+  // Only a pause that we performed can create a right to resume. An
+  // overlapping lock, suspend or output loss must also be released.
+  let options = {};
+  let ownedPause = null;
+  let outputListener;
+  function abandonPause() { ownedPause = null; }
+  function mediaIdentity() {
+    const api = q('#movie_player');
+    if (api?.classList?.contains('ad-showing')) return null;
+    try { return api?.getVideoData?.()?.video_id || null; } catch (_) { return null; }
+  }
+  function matchesMedia(item) {
+    return item.video === findVideo() && !item.video.ended &&
+      item.id === mediaIdentity() && item.src === item.video.src;
+  }
+  function activity(kind, active, before, after) {
+    if (!options[kind] || config.safeMode) return;
+    if (ownedPause && !matchesMedia(ownedPause)) abandonPause();
+    if (kind === 'output' && ownedPause?.holds.has(kind)) {
+      if (ownedPause.output !== after) return;
+      active = false;
+    }
+    if (active) {
+      cancelResume();
+      const v = findVideo();
+      if (!v || v.ended || (!ownedPause && v.paused)) return;
+      const allow = {lock:options.unlock, sleep:options.wake, output:options.reconnect}[kind];
+      if (!ownedPause) {
+        const id = mediaIdentity();
+        v.pause();
+        if (!v.paused || !id) return;
+        ownedPause = {video:v, id, src:v.src, holds:new Set()};
+      }
+      if (!allow || (kind === 'output' && !before)) return abandonPause();
+      if (kind === 'output') ownedPause.output = before;
+      ownedPause.holds.add(kind);
+      return;
+    }
+    if (!ownedPause?.holds.delete(kind) || ownedPause.holds.size) return;
+    const pending = ownedPause;
+    abandonPause();
+    if (!pending.video.paused || !matchesMedia(pending) || window.__mirlo.sleepTimer.blocksResume()) return;
+    try { pending.video.play()?.catch(() => {}); } catch (_) {}
+  }
+  for (const name of ['pointerdown','keydown','mirlo:user-intent']) {
+    document.addEventListener(name, event => {
+      if (ownedPause && (event.isTrusted || name === 'mirlo:user-intent')) abandonPause();
+    }, true);
+  }
+  function configurePlayback(next = {}) {
+    abandonPause();
+    options = next;
+    if (!options.section) lastSection = undefined;
+    outputListener?.();
+    outputListener = null;
+    const devices = window.navigator?.mediaDevices;
+    if (!next.output || !next.webOutputs || !devices?.enumerateDevices || config.safeMode) return;
+    // Linux fallback. Never request microphone permission or store labels.
+    let previous, revision = 0;
+    const changed = async () => {
+      const request = ++revision;
+      try {
+        const all = await devices.enumerateDevices();
+        if (request !== revision) return;
+        const sink = all.find(item => item.kind === 'audiooutput');
+        const current = sink?.groupId || sink?.deviceId || '';
+        if (previous !== undefined && previous !== current) activity('output', true, previous, current);
+        previous = current;
+      } catch (_) {}
+    };
+    devices.addEventListener('devicechange', changed);
+    changed();
+    outputListener = () => { revision++; devices.removeEventListener('devicechange',changed); };
+  }
+
+  let loop = null;
+  let loopButton, controlsReady = false;
+  const es = boot.language === 'es';
+  function renderLoop() {
+    if (!loopButton) return;
+    const time = n => Math.floor(n/60) + ':' + (Math.floor(n*10)%600/10).toFixed(1).padStart(4,'0');
+    const label = loop ? 'A ' + time(loop.a) + (loop.b ? ' · B ' + time(loop.b) : '') : 'A–B';
+    loopButton.textContent = label;
+    loopButton.title = (es ? 'Repetir fragmento' : 'Loop segment') + ' · ' + label;
+    loopButton.setAttribute('aria-label',loopButton.title);
+  }
+  function markLoop(action) {
+    if (action === 'clearAB') { loop = null; renderLoop(); return true; }
+    const video = findVideo(), id = mediaIdentity();
+    if (config.safeMode || !id || !video || video.ended || !Number.isFinite(video.duration) ||
+        !Number.isFinite(video.currentTime) || video.currentTime < 0 || video.currentTime >= video.duration) return false;
+    if (window.__mirlo.sleepTimer.trackMode()) return false;
+    if (action === 'markA') loop = {video,id,src:video.src,a:video.currentTime};
+    else if (action === 'markB' && loop && matchesMedia(loop) && video.currentTime - loop.a >= .5) {
+      loop.b = video.currentTime;
+      video.currentTime = loop.a;
+    } else return false;
+    renderLoop();
+    return true;
+  }
+  function loopControl() {
+    if (!controlsReady || config.safeMode || loopButton?.isConnected) return;
+    const parent = q('#right-content');
+    if (!parent?.append) return;
+    if (!loopButton) {
+      loopButton = document.createElement('button');
+      loopButton.id = 'mirlo-ab';
+      loopButton.type = 'button';
+      loopButton.style.cssText = 'color:inherit;background:transparent;border:0;cursor:pointer;font:600 13px system-ui;padding:8px;white-space:nowrap';
+      loopButton.setAttribute('aria-haspopup','menu');
+      loopButton.setAttribute('aria-live','polite');
+      loopButton.addEventListener('click', () => showChoiceMenu(loopButton,[
+        {value:'markA', label:es?'Marcar inicio A':'Set start A', selected:!!loop},
+        {value:'markB', label:es?'Marcar fin B (mín. 0,5 s)':'Set end B (min. 0.5 s)', selected:!!loop?.b},
+        {value:'clearAB', label:es?'Quitar bucle':'Clear loop'}
+      ],markLoop));
+      renderLoop();
+    }
+    parent.append(loopButton);
+  }
+  function checkMedia() {
+    if (loop && !matchesMedia(loop)) markLoop('clearAB');
+    if (ownedPause && !matchesMedia(ownedPause)) abandonPause();
+  }
+
+  const sections = new Set(['/','/explore','/library','/library/playlists','/library/albums','/library/songs','/library/artists']);
+  const validList = id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,256}$/.test(id);
+  let lastSection;
+  function sessionSection() {
+    if (!options.section || discreet) return undefined;
+    if (sections.has(location.pathname)) lastSection = location.pathname;
+    return lastSection;
+  }
+  function queueState(api, video, id) {
+    const result = {rate:video?.playbackRate};
+    try {
+      const params = new URLSearchParams(location.search);
+      const same = params.get('v') === id;
+      const list = api?.getPlaylistId?.() || (same && params.get('list'));
+      if (validList(list)) {
+        result.list = list;
+        const pos = api?.getPlaylistIndex?.();
+        result.index = Number.isInteger(pos) && pos >= 0 ? pos+1 :
+          same && params.get('list') === list ? Number(params.get('index')) || undefined : undefined;
+      }
+      const shuffle = api?.getShuffle?.() ?? q('ytmusic-player-bar .shuffle')?.getAttribute('aria-pressed');
+      if (shuffle != null && ['true','false'].includes(String(shuffle))) result.shuffle = String(shuffle)==='true';
+      const mode = q('ytmusic-player-bar')?.getAttribute?.('repeat-mode')?.replace(/^REPEAT_MODE_/,'');
+      if (['ALL','ONE','OFF'].includes(mode)) result.repeatMode = mode;
+    } catch (_) {}
+    return result;
+  }
+  async function applyContext(api, target, cancelled, wait) {
+    const ctx = target.context;
+    if (!ctx || !options.context) return;
+    const video = findVideo();
+    if (video && ctx.rate >= .25 && ctx.rate <= 2) {
+      try {
+        if (api.setPlaybackRate) api.setPlaybackRate(ctx.rate);
+        else video.playbackRate = ctx.rate;
+      } catch (_) {}
+    }
+    const stillCurrent = () => !cancelled() && options.context && mediaIdentity() === target.videoId &&
+      api === q('#movie_player') && video === findVideo();
+    if (!stillCurrent()) return;
+    const current = queueState(api,video,target.videoId);
+    if (ctx.list && current.list !== ctx.list) return;
+    if (typeof ctx.shuffle === 'boolean' && current.shuffle === !ctx.shuffle) {
+      if (api.setShuffle) api.setShuffle(ctx.shuffle);
+      else q('ytmusic-player-bar .shuffle')?.click();
+    }
+    const repeat = q('ytmusic-player-bar .repeat');
+    for (let n=0; n<2 && repeat && ctx.repeatMode && stillCurrent(); n++) {
+      const mode = queueState(api,video,target.videoId).repeatMode;
+      if (!mode || mode === ctx.repeatMode) break;
+      repeat.click();
+      // Polymer may update the attribute on a later task. Never blindly
+      // cycle again when a click failed or another track took over.
+      if (queueState(api,video,target.videoId).repeatMode === mode) await wait(250);
+      if (!stillCurrent() || queueState(api,video,target.videoId).repeatMode === mode) break;
+    }
+  }
+  function route(href) {
+    const a = document.createElement('a');
+    a.href = href;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   const player = {
     desktop(action) {
+      if (['markA','markB','clearAB'].includes(action)) return markLoop(action);
       const video = findVideo();
       const api = q('#movie_player');
       if (action === 'lyrics') {
@@ -286,6 +478,8 @@
       return {
         url: location.href,
         videoId,
+        context: options.context && !discreet && videoId ? queueState(p,v,videoId) : undefined,
+        section: sessionSection(),
         title: title ? title.textContent : null,
         artist: byline ? byline.getAttribute('title') || byline.textContent : null,
         paused: v ? v.paused : null,
@@ -371,10 +565,16 @@
       report('sleep-timer-ended', { timerId: timer.id });
     }, true);
     return {
+      trackMode() { return timer.mode === 'track'; },
+      blocksResume() {
+        return timer.mode === 'expired' || (timer.mode === 'minutes' && Date.now() >= timer.endsAt) || Date.now() < holdUntil;
+      },
       configure(snapshot) {
         if (snapshot.id < timer.id) return;
         timer = snapshot;
+        if (timer.mode === 'track' && loop) markLoop('clearAB');
         if (timer.mode === 'expired') {
+          abandonPause();
           if (pause()) report('sleep-timer-paused', { timerId: timer.id });
         } else {
           holdUntil = 0;
@@ -478,7 +678,7 @@
   function setDiscreet(enabled) {
     sessionRevision++;
     discreet = !!enabled;
-    if (discreet) cancelResume();
+    if (discreet) { cancelResume(); abandonPause(); lastSection = undefined; markLoop('clearAB'); }
     for (const id of activePlugins) {
       try { pluginRegistry.get(id).onDiscreetChange?.(discreet); }
       catch (_) { report('plugin-failed', { id }); }
@@ -829,6 +1029,9 @@
         if (sessionRevision === revision) discreet = !!config.discreet;
         setKeepActive(config.keepActive !== false);
         if (config.safeMode) return;
+        configurePlayback(config.playback);
+        controlsReady = true;
+        loopControl();
         enableArtworkHints();
         boot.config = config;
         register?.();
@@ -879,6 +1082,7 @@
     const { name, videoData } = normalizeVideoDataChange(a, b);
     if (!name) return;
     if (name === 'dataloaded') {
+      checkMedia();
       report('track-loaded', player.state());
       findVideo()?.dispatchEvent(new CustomEvent('ytmd:src-changed'));
     }
@@ -906,12 +1110,23 @@
     volumechange: 'volume-changed', loadedmetadata: 'video-src-changed', emptied: 'video-src-changed',
   })) {
     onVideoEvent(name, event => {
-      if (name === 'play') setIdle(false);
+      if (name === 'play') { abandonPause(); setIdle(false); }
+      if (name === 'emptied' || name === 'ended') {
+        abandonPause();
+        if (loop) markLoop('clearAB');
+      }
+      checkMedia();
       if (!idle && event.target !== video) scan();
       report(kind, player.state());
     });
   }
+  onVideoEvent('ratechange', () => { if (options.context) report('time-changed',player.state()); });
   onVideoEvent('timeupdate', () => {
+    if (loop) {
+      checkMedia();
+      if (loop?.b && !loop.video.paused && !loop.video.seeking && loop.video.currentTime >= loop.b)
+        loop.video.currentTime = loop.a;
+    }
     const now = performance.now();
     if (now - lastTimeReport < 950) return;
     lastTimeReport = now;
@@ -950,6 +1165,8 @@
   function scan() {
     if (idle) return;
     prepareThumbnails();
+    loopControl();
+    checkMedia();
     const v = findVideo();
     if (video !== v) {
       video = v;
@@ -1023,7 +1240,7 @@
 
   // Listen from document start, including the shell's initial 500 ms delay.
   // An input on this document permanently supersedes its startup restore.
-  let resumeCancelled = false;
+  let resumeCancelled = false, resumeGeneration = 0;
   const inputTypes = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mirlo:user-intent'];
   function stopWatchingInput() {
     for (const type of inputTypes) document.removeEventListener(type, cancelResume, true);
@@ -1066,7 +1283,18 @@
       }
     },
     cancelResume,
-    async resumePlayback(target) {
+    configurePlayback,
+    activity,
+    async resumePlayback(target,manual=false) {
+      const generation = ++resumeGeneration;
+      if (manual) {
+        if (discreet) return false;
+        abandonPause();
+        markLoop('clearAB');
+        resumeCancelled = false;
+        for (const type of inputTypes) document.addEventListener(type,cancelResume,{capture:true,passive:true});
+      }
+      const cancelled = () => resumeCancelled || generation !== resumeGeneration;
       const startedAt = performance.now();
       const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1096,35 +1324,33 @@
       };
       const seekAndPlay = () => {
         const el = currentPlayer();
-        if (!el || resumeCancelled || currentId() !== target.videoId) return;
+        if (!el || cancelled() || currentId() !== target.videoId) return;
         try {
           if ((target.position || 0) > 1 && typeof el.seekTo === 'function') {
             el.seekTo(target.position, true);
           }
-          if (resumeCancelled || currentPlayer() !== el || currentId() !== target.videoId) return;
+          if (cancelled() || currentPlayer() !== el || currentId() !== target.videoId) return;
           if (target.paused) el.pauseVideo && el.pauseVideo();
           else {
             document.dispatchEvent(new Event('mirlo:resume-play'));
-            if (!resumeCancelled && currentId() === target.videoId) el.playVideo?.();
+            if (!cancelled() && currentId() === target.videoId) el.playVideo?.();
           }
         } catch (err) {
           console.log('[mirlo] resumePlayback apply failed:', err);
         }
       };
+      let triedList = false;
       const navigateToTarget = () => {
         // Load through the app router (a synthetic watch-link click, like
         // the user picking a song): the raw loadVideoById() switches the
         // audio while YouTube Music's UI keeps showing the previous track.
         // `t=` makes the watch page start at the saved position directly.
         const position = Math.floor(target.position || 0);
-        const a = document.createElement('a');
-        a.href =
-          `/watch?v=${encodeURIComponent(target.videoId)}` +
-          (position > 1 ? `&t=${position}` : '');
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        const ctx = options.context && !triedList && target.context;
+        const list = validList(ctx?.list) ? '&list=' + encodeURIComponent(ctx.list) +
+          (Number.isInteger(ctx.index) && ctx.index>0 ? '&index=' + ctx.index : '') : '';
+        if (list) triedList = true; // Later attempts can still open a song from an unavailable list.
+        route('/watch?v=' + encodeURIComponent(target.videoId) + list + (position > 1 ? '&t=' + position : ''));
       };
 
       let ok = false;
@@ -1135,19 +1361,30 @@
           return false;
         }
         // Give the site's queue restore time to settle before using the router.
-        for (let i = 0; i < 8 && !currentId() && !resumeCancelled; i++) await wait(250);
-        if (!resumeCancelled) await wait(300);
-        for (let check = 0; check < 6 && !resumeCancelled; check++) {
+        for (let i = 0; i < 8 && !currentId() && !cancelled(); i++) await wait(250);
+        if (!cancelled()) await wait(300);
+        if (!cancelled() && options.context && validList(target.context?.list) && currentId() === target.videoId) {
+          const current = queueState(currentPlayer(),findVideo(),target.videoId);
+          if (current.list !== target.context.list || (target.context.index && current.index !== target.context.index)) {
+            navigateToTarget();
+            await wait(500);
+          }
+        }
+        for (let check = 0; check < 6 && !cancelled(); check++) {
           if (currentId() !== target.videoId) {
             if (!q('#movie_player')?.classList.contains('ad-showing')) navigateToTarget();
-            for (let i = 0; i < 12 && !resumeCancelled && currentId() !== target.videoId; i++) {
+            for (let i = 0; i < 12 && !cancelled() && currentId() !== target.videoId; i++) {
               await wait(250);
             }
           }
-          if (resumeCancelled || currentId() !== target.videoId) continue;
+          if (cancelled() || currentId() !== target.videoId) continue;
           seekAndPlay();
           await wait(1500);
-          if (!resumeCancelled && isApplied()) {
+          if (!cancelled() && isApplied()) {
+            try { await applyContext(currentPlayer(),target,cancelled,wait); } catch (_) {}
+            if (cancelled() || currentId() !== target.videoId) break;
+            if (options.section && sections.has(target.section) && !cancelled() &&
+                currentId()===target.videoId && location.pathname !== target.section) route(target.section);
             ok = true;
             reason = 'done';
             break;
@@ -1160,10 +1397,10 @@
         return false;
       } finally {
         // Even early cancellation must disarm restores on subsequent reloads.
-        stopWatchingInput();
+        if (generation === resumeGeneration) stopWatchingInput();
         report('resume-done', {
           ok,
-          reason: resumeCancelled ? 'input' : reason,
+          reason: cancelled() ? 'input' : reason,
           ms: Math.round(performance.now() - startedAt),
         });
       }

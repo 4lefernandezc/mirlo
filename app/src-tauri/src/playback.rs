@@ -32,6 +32,62 @@ pub struct PlaybackState {
     pub paused: bool,
     /// Track title (diagnostics only).
     pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<SessionContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionContext {
+    pub list: Option<String>,
+    pub index: Option<u32>,
+    pub rate: Option<f64>,
+    pub shuffle: Option<bool>,
+    pub repeat_mode: Option<String>,
+}
+impl SessionContext {
+    fn from_report(data: &Value) -> Option<Self> {
+        if !data.is_object() {
+            return None;
+        }
+        let list = data["list"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 256
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+            })
+            .map(str::to_owned);
+        let index = list
+            .as_ref()
+            .and_then(|_| data["index"].as_u64())
+            .filter(|&i| (1..=100000).contains(&i))
+            .map(|i| i as u32);
+        Some(Self {
+            list,
+            index,
+            rate: data["rate"].as_f64().filter(|r| (0.25..=2.0).contains(r)),
+            shuffle: data["shuffle"].as_bool(),
+            repeat_mode: data["repeatMode"]
+                .as_str()
+                .filter(|m| matches!(*m, "OFF" | "ALL" | "ONE"))
+                .map(str::to_owned),
+        })
+    }
+}
+
+impl PlaybackState {
+    pub fn limit(&mut self, context: bool, section: bool) {
+        if !context {
+            self.context = None;
+        }
+        if !section {
+            self.section = None;
+        }
+    }
 }
 
 fn path() -> PathBuf {
@@ -115,6 +171,21 @@ fn from_player_state(data: &Value) -> Option<PlaybackState> {
         return None;
     }
     Some(PlaybackState {
+        context: SessionContext::from_report(&data["context"]),
+        section: data["section"]
+            .as_str()
+            .filter(|p| {
+                matches!(
+                    *p,
+                    "/" | "/explore"
+                        | "/library"
+                        | "/library/playlists"
+                        | "/library/albums"
+                        | "/library/songs"
+                        | "/library/artists"
+                )
+            })
+            .map(str::to_owned),
         video_id: video_id.to_owned(),
         position,
         paused: data.get("paused")?.as_bool()?,
@@ -301,12 +372,34 @@ mod tests {
     }
 
     #[test]
+    fn session_context_is_bounded_and_can_be_discarded() {
+        let mut data = json!({"videoId":"one","time":20,"paused":true,"section":"/library","context":{"list":"PL_demo-1","index":4,"rate":1.25,"shuffle":false,"repeatMode":"ONE"}});
+        let mut saved = from_player_state(&data).unwrap();
+        assert_eq!(saved.context.as_ref().unwrap().index, Some(4));
+        assert_eq!(saved.section.as_deref(), Some("/library"));
+        saved.limit(false, false);
+        assert!(saved.context.is_none() && saved.section.is_none());
+        data["context"] = json!({"list":"a&b","index":1,"rate":30,"repeatMode":"other"});
+        data["section"] = json!("/search?q=private");
+        let saved = from_player_state(&data).unwrap();
+        let ctx = saved.context.unwrap();
+        assert!(
+            ctx.list.is_none()
+                && ctx.index.is_none()
+                && ctx.rate.is_none()
+                && ctx.repeat_mode.is_none()
+                && saved.section.is_none()
+        );
+    }
+    #[test]
     fn wire_format_is_camel_case_and_legacy_files_still_load() {
         let state = PlaybackState {
             video_id: "x".to_string(),
             position: 1.5,
             paused: false,
             title: None,
+            context: None,
+            section: None,
         };
         let json = serde_json::to_string(&state).expect("serializes");
         assert!(

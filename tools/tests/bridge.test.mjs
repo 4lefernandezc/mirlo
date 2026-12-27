@@ -9,7 +9,7 @@ const target = { videoId: 'saved', position: 94, paused: true };
 
 // Keep the entire bridge in the test. Isolating just refreshConfig or resume
 // misses regressions in document startup, capture listeners and plugin wiring.
-function load({ plugins = {}, onWait, audioContext, clock, language, session = {}, timing } = {}) {
+function load({ page = {}, devices, plugins = {}, onWait, audioContext, clock, language, session = {}, timing } = {}) {
   const reports = [], actions = [], links = [], intervals = [];
   let scan, now = 2000;
   const counts = { reads:0, observations:0, disconnects:0, queries:0 };
@@ -63,6 +63,7 @@ function load({ plugins = {}, onWait, audioContext, clock, language, session = {
     createElement() { return { style: {}, click() { links.push(this.href); }, remove() {} }; },
   });
   const window = {
+    navigator:{mediaDevices:devices},
     __MIRLO_BOOT__: { language, pauseLogin:session.pauseLogin, loginBootUntil:Date.now()+60000 },
     fetch: async () => ({}),
     __TAURI_INTERNALS__: { async invoke(cmd, args) {
@@ -74,7 +75,7 @@ function load({ plugins = {}, onWait, audioContext, clock, language, session = {
   };
   const context = vm.createContext({
     window, document, console: { log() {}, warn() {}, error: console.error },
-    location: { href: 'https://music.youtube.com/' }, XMLHttpRequest: class {},
+    location: { href: 'https://music.youtube.com/',...page }, XMLHttpRequest: class {},
     EventTarget: Events, Event, CustomEvent: Event, HTMLVideoElement: Video,
     MutationObserver: class { constructor(fn) { scan = fn; } observe() { counts.observations++; } disconnect() { counts.disconnects++; } },
     CSSStyleSheet: class { replaceSync(text) { this.text = text; } },
@@ -133,6 +134,185 @@ test('desktop actions follow active media, clamp seeks and leave ads alone',()=>
   action('faster');
   assert.equal(state.video.playbackRate,1.25);
   assert.equal(preloaded.volume,1);
+});
+
+function smart(extra={}) {
+  const env = load();
+  const video = env.state.video;
+  video.pause = () => { video.paused = true; video.fire('pause'); };
+  video.play = () => { video.paused = false; video.fire('play'); };
+  video.play();
+  env.bridge.configurePlayback({lock:true,unlock:true,sleep:true,wake:true,output:true,reconnect:true,...extra});
+  return {...env,video};
+}
+
+test('smart pause waits for all causes and the original output in any order',()=>{
+  const {bridge,video} = smart();
+  bridge.activity('output',true,1,2);
+  assert.equal(video.paused,true);
+  bridge.activity('lock',true);
+  bridge.activity('sleep',true);
+  bridge.activity('lock',false);
+  bridge.activity('sleep',false);
+  bridge.activity('output',true,2,3);
+  assert.equal(video.paused,true);
+  bridge.activity('output',true,3,1);
+  assert.equal(video.paused,false);
+  video.pause();
+  bridge.activity('lock',false);
+  assert.equal(video.paused,true);
+});
+
+for (const cause of ['already paused','input','new id','replacement','ad','timer','deadline','disabled','pause only','manual play']) {
+  test('smart resume stays cancelled after '+cause,()=>{
+    const {state,bridge,video,document,Video} = smart({unlock:cause!=='pause only'});
+    if (cause==='already paused') video.pause();
+    bridge.activity('lock',true);
+    assert.ok(video.paused);
+    if (cause==='input') document.dispatchEvent({type:'keydown',isTrusted:true});
+    if (cause==='new id') state.api.id = 'changed';
+    if (cause==='replacement') state.video = new Video('other');
+    if (cause==='ad') state.api.ad = true;
+    if (cause==='timer') {
+      bridge.sleepTimer.configure({mode:'expired',id:2});
+      bridge.sleepTimer.configure({mode:'off',id:3});
+    }
+    if (cause==='deadline') bridge.sleepTimer.configure({mode:'minutes',id:1,endsAt:Date.now()-5});
+    if (cause==='disabled') bridge.configurePlayback({});
+    if (cause==='manual play') {video.play();video.pause();}
+    bridge.activity('lock',false);
+    assert.ok(video.paused && state.video.paused);
+  });
+}
+
+test('Linux output listener ignores input devices and releases its subscription',async()=>{
+  const handlers = new Set();
+  let outputs = ['a'];
+  const devices = {addEventListener(_,fn){handlers.add(fn);},removeEventListener(_,fn){handlers.delete(fn);},
+    enumerateDevices:async()=>[{kind:'audioinput',deviceId:'mic'},...outputs.map(groupId=>({kind:'audiooutput',groupId}))]};
+  const {bridge,state} = load({devices});
+  const v = state.video;
+  v.paused=false;
+  v.pause=()=>{v.paused=true;};
+  v.play=()=>{v.paused=false;};
+  bridge.configurePlayback({webOutputs:true,output:true,reconnect:true});
+  await settle();
+  const change = [...handlers][0];
+  await change();
+  assert.equal(v.paused,false);
+  outputs=['b'];
+  await change();
+  assert.equal(v.paused,true);
+  outputs=['a'];
+  await change();
+  assert.equal(v.paused,false);
+  bridge.configurePlayback({});
+  assert.equal(handlers.size,0);
+});
+
+test('A-B rejects invalid ranges, ignores preloads, loops and clears on command',()=>{
+  const {bridge,state,preloaded} = load();
+  const mark = id=>bridge.player.desktop(id);
+  const v=state.video;
+  v.paused=false;
+  assert.equal(mark('markB'),false);
+  assert.equal(mark('markA'),true);
+  v.currentTime=94.2;
+  assert.equal(mark('markB'),false);
+  v.currentTime=100;
+  assert.equal(mark('markB'),true);
+  assert.equal(v.currentTime,94);
+  v.currentTime=101;
+  preloaded.fire('timeupdate');
+  assert.equal(v.currentTime,101);
+  v.fire('timeupdate');
+  assert.equal(v.currentTime,94);
+  mark('clearAB');
+  v.currentTime=101;
+  v.fire('timeupdate');
+  assert.equal(v.currentTime,101);
+});
+
+test('A-B never seeks an ad, replacement or new track',()=>{
+  for (const cause of ['track','video','ad','ended','source']) {
+    const {bridge,state,Video} = load();
+    bridge.player.desktop('markA');
+    state.video.currentTime=104;
+    bridge.player.desktop('markB');
+    if(cause==='track') state.api.id='other';
+    if(cause==='video') state.video=new Video('other');
+    if(cause==='source') state.video.src='other';
+    if(cause==='ad') state.api.ad=true;
+    if(cause==='ended') state.video.fire('ended');
+    state.video.paused=false;
+    state.video.currentTime=110;
+    state.video.fire('timeupdate');
+    assert.equal(state.video.currentTime,110,cause);
+  }
+});
+
+test('session context uses a one-based list position and restores via official routes',async()=>{
+  const env=load({session:{playback:{context:true,section:true}},page:{pathname:'/explore'},
+    onWait(ms,s){if(ms===250)s.api.id='saved';}});
+  await env.start();
+  const {bridge,state,links,document}=env;
+  state.api.getPlaylistId=()=> 'PL-1';
+  state.api.getPlaylistIndex=()=>2;
+  state.api.getShuffle=()=>false;
+  let shuffle;
+  state.api.setShuffle=value=>{shuffle=value;};
+  state.video.playbackRate=1.25;
+  const saved=bridge.player.state();
+  assert.equal(saved.context.index,3);
+  assert.equal(saved.section,'/explore');
+  state.api.id='other';
+  state.video.playbackRate=1;
+  document.dispatchEvent({type:'keydown',isTrusted:true});
+  assert.equal(await bridge.resumePlayback({...target,context:{...saved.context,shuffle:true},section:'/library'},true),true);
+  assert.deepEqual(links,['/watch?v=saved&list=PL-1&index=3&t=94','/library']);
+  assert.equal(state.video.playbackRate,1.25);
+  assert.equal(shuffle,true);
+  bridge.setDiscreet(true);
+  assert.equal(bridge.player.state().context,undefined);
+  assert.equal(await bridge.resumePlayback(target,true),false);
+});
+
+test('an end-of-track timer takes precedence over an A-B loop',()=>{
+  const {bridge,state} = load();
+  bridge.player.desktop('markA');
+  state.video.currentTime=100;
+  bridge.player.desktop('markB');
+  bridge.sleepTimer.configure({mode:'track',id:1,videoId:'saved'});
+  state.video.paused=false;
+  state.video.currentTime=110;
+  state.video.fire('timeupdate');
+  assert.equal(state.video.currentTime,110);
+  assert.equal(bridge.player.desktop('markA'),false);
+});
+
+test('unavailable playlists fall back to a song and unknown sections never navigate',async()=>{
+  const env=load({session:{playback:{context:true,section:true}},onWait(ms,s){
+    if(ms===250 && env.links.length>1) s.api.id='saved';
+  }});
+  await env.start();
+  env.state.api.id='other';
+  assert.ok(await env.bridge.resumePlayback({...target,section:'https://example.org/',context:{list:'PL1',index:1}}));
+  assert.deepEqual(env.links,['/watch?v=saved&list=PL1&index=1&t=94','/watch?v=saved&t=94']);
+});
+
+test('same song at a different list index is routed again and repeat is bounded',async()=>{
+  const env=load({session:{playback:{context:true}}});
+  await env.start();
+  const {bridge,state,document,links} = env;
+  state.api.getPlaylistId=()=> 'PL1';
+  state.api.getPlaylistIndex=()=>0;
+  const query=document.querySelector.bind(document);
+  let clicks=0;
+  document.querySelector=s=>s==='ytmusic-player-bar' ? {getAttribute:()=>['OFF','ALL','ONE'][clicks]} :
+    s==='ytmusic-player-bar .repeat' ? {click(){clicks++;}} : query(s);
+  await bridge.resumePlayback({...target,context:{list:'PL1',index:4,repeatMode:'ONE'}});
+  assert.deepEqual(links,['/watch?v=saved&list=PL1&index=4&t=94']);
+  assert.equal(clicks,2);
 });
 
 test('configuration refreshes install neither duplicate intervals nor extra event wrappers', async () => {

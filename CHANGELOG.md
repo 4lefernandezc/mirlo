@@ -6,6 +6,14 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ### Added
 
+- Optional smart pause for desktop lock, suspend and audio output changes.
+  Resume is independently configurable for each cause and limited to the
+  media Mirlo paused.
+- Optional restoration of playlist, list position, speed, shuffle, repeat
+  and supported navigation sections. Settings can reopen the previous
+  launch's saved track in pause.
+- A-B segment loops in the player, tray and shortcut editor.
+
 - Optional Windows and Linux login launch, independent hidden startup
   and a playback preference for login sessions.
 - Open YouTube Music links from Settings or the command line. The running
@@ -14,7 +22,6 @@ Implemented changes by version. `[Unreleased]` is not included in published down
   including ten-second seeks, mute, speed changes and showing the player.
 - Tray volume, clipboard, album and artist navigation, lyrics, speed,
   EQ bypass and profile cycling, plus a ten-minute timer extension.
-
 - **Reduce background activity** in General. After 30 seconds hidden or
   minimized without playback, Mirlo pauses player discovery and lyrics
   lookups. Showing the player or resuming playback restores activity.

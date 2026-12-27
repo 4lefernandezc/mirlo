@@ -101,6 +101,7 @@ pub fn resume(
 ) -> Option<crate::playback::PlaybackState> {
     saved.filter(|_| config.resume_playback).map(|mut s| {
         s.paused |= config.resume_paused;
+        s.limit(config.restore_context, config.restore_section);
         s
     })
 }
@@ -466,6 +467,8 @@ mod tests {
             video_id: "song".into(),
             paused: false,
             title: None,
+            section: None,
+            context: None,
             position: 23.,
         });
         let mut cfg = Config::default();

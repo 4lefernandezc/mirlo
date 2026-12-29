@@ -264,6 +264,12 @@ node --test tools/tests/*.test.mjs
 ./tools/tests/measure-memory.test.ps1
 ```
 
+With Mirlo closed, `./tools/tests/desktop.test.ps1 -SmartPause` runs the
+Windows debug executable with a temporary profile and a silent media
+fixture. It checks that listening history records progress independently
+of session restoration, then exercises overlapping pause signals, A-B
+seeks and a player-only shortcut.
+
 On Windows with Mirlo closed, run `./tools/tests/settings-profile.test.ps1`
 after a debug build. It uses Node 24 and WebView2's local debug port with
 a temporary profile. It opens the palette through a test-only F9 player

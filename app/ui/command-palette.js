@@ -82,7 +82,9 @@ window.installCommandPalette = ({node,t,el,invoke,normalized,rows,shortcuts,jump
       for (const entry of entries) {
         const name=normalized(entry.title);
         const alias=normalized(entry.alias || '');
-        const full=normalized([name,alias,entry.extra,entry.detail].join(' '));
+        // A track title beside a command identifies its target. Searching for
+        // that title should select the music, never a library write.
+        const full=normalized([name,alias,entry.extra].join(' '));
         if (!entry.match && !words.every(word=>full.includes(word))) continue;
         const score=!text || entry.match ? 0 : name===query || alias===query ? 4 :
           name.startsWith(query) || alias.startsWith(query) ? 3 :
@@ -156,7 +158,7 @@ window.installCommandPalette = ({node,t,el,invoke,normalized,rows,shortcuts,jump
     group('My library',text?[...items,...links]:[...links,...items],text?18:7);
     const settings=rows.filter(row=>text || ['equalizer','user-theme'].includes(row.element.dataset.plugin) ||
       row.element.id==='sleep-timer').map(row=>({
-        id:'setting-'+rows.indexOf(row),title:row.title,detail:t(row.category),extra:row.text,alias:aliases[row.element.dataset.plugin],
+        id:'setting-'+rows.indexOf(row),title:row.title,detail:t(row.category),extra:row.text+' '+t(row.category),alias:aliases[row.element.dataset.plugin],
         navigate:()=>jumpToSetting(row),
       }));
     settings.push({id:'settings',title:t('Open Settings'),navigate:()=>window.mirloLibrary(false)});

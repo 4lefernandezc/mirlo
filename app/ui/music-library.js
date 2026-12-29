@@ -209,7 +209,7 @@ window.renderMusicLibrary = ({node,t,invoke,status,el}) => {
     const bar=actions();
     bar.className+=' music-actions';
     const extra=node('div',undefined,'music-extra');
-    const mark=(key,enabled)=>edit({action:'mark',link:item.link,mark:key,enabled,listen:listen?.id});
+    const mark=(key,enabled)=>edit({action:'mark',link:item.link,mark:key,enabled,listen:listen?.id,playing});
     for (const [key,label] of [['favorite','Favorite'],['later','Listen later']]) {
       const toggle=button('',label,()=>mark(key,!row[key]));
       toggle.setAttribute('aria-pressed',String(row[key]));
@@ -237,7 +237,7 @@ window.renderMusicLibrary = ({node,t,invoke,status,el}) => {
       }
       const buttons=actions();
       if (row.saved) buttons.appendChild(button('','Remove from library',()=>confirmAt(menu,
-        'Remove this item from saved items, favorites and all collections?',()=>edit({action:'forget',link:item.link}))));
+        'Remove this item from saved items, favorites and all collections?',()=>edit({action:'forget',link:item.link,playing}))));
       else buttons.appendChild(button('','Save to library',()=>mark('saved',true)));
       if (listen) buttons.appendChild(button('','Delete listen',()=>confirmAt(menu,
         'Delete this listen?',()=>edit({action:'deleteListen',id:listen.id}))));

@@ -38,12 +38,27 @@ try {
         $bridge = $bridge.Replace('function mediaIdentity() {', "function mediaIdentity() { if (mirloTestMedia) return 'fixture';")
         $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'silent-playback.js'))
         $fixture = $fixture.Replace('await media.play();', @'
+        // Keep the bridge's actual media events and clock. Supply the title
+        // and ID that a local, silent video cannot get from the service.
+        const player = window.__mirlo.player;
+        const state = player.state.bind(player);
+        player.state = () => ({...state(), videoId:'abcdefghijk', title:'Silent fixture', artist:'Test', isAd:false});
         media.addEventListener('seeked', () => mark('loop-seek'));
         await media.play();
         media.addEventListener('playing', () => mark('resumed'));
 '@)
         [IO.File]::WriteAllText((Join-Path $copy 'src/bridge.js'), "let mirloTestMedia;`n$bridge`n$fixture")
         $launch.Environment.MIRLO_DEV_SRC = $copy
+        $musicPath = Join-Path $dir.FullName 'music-library.json'
+        @{
+            version = 1
+            recording = $true
+            days = 30
+            serial = 0
+            collections = @()
+            saved = @()
+            history = @()
+        } | ConvertTo-Json | Set-Content -LiteralPath $musicPath -Encoding utf8
     }
     @{
         version = 4
@@ -53,6 +68,7 @@ try {
         discord_rpc = $false
         start_hidden = $true
         login_resume = [bool]$SmartPause
+        resume_playback = !$SmartPause
         pause_lock = [bool]$SmartPause
         resume_unlock = [bool]$SmartPause
         pause_sleep = [bool]$SmartPause
@@ -87,6 +103,19 @@ try {
             throw "Missing media event $Name."
         }
         Wait-MirloEvent 'playing-1'
+        # The first advancing sample is stored independently of session resume.
+        for ($i = 0; $i -lt 80; $i++) {
+            $music = Get-Content -LiteralPath $musicPath -Raw | ConvertFrom-Json -AsHashtable
+            if ($music.history.Count) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($music.history.Count -ne 1 -or $music.history[0].milliseconds -le 0 -or
+            $music.history[0].item.link -ne 'https://music.youtube.com/watch?v=abcdefghijk' -or
+            $music.history[0].item.title -ne 'Silent fixture' -or
+            (Test-Path -LiteralPath (Join-Path $dir.FullName 'playback.json'))) {
+            throw 'Expected one local listen with playback restoration disabled.'
+        }
+        Write-Host 'Listening history from silent media with restoration disabled passed.'
         # Simulate overlapping session and power notifications only on this HWND.
         if (![MirloKeys]::PostMessage($window,0x02B1,7,0)) { throw 'Lock dispatch failed.' }
         Wait-MirloEvent 'paused'

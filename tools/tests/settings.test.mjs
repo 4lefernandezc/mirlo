@@ -902,7 +902,7 @@ test('library stays local and lazy, marks the current item, opens official links
   assert.ok(music.textContent.includes('Safe <b>title</b>'));
   const favorite=descendants(music).find(n=>n.textContent==='☆ Favorito');
   await favorite.fire('click');
-  assert.deepEqual(requests.at(-1),{action:'mark',mark:'favorite',enabled:true,link:fixture.current.item.link});
+  assert.deepEqual(requests.at(-1),{action:'mark',mark:'favorite',enabled:true,link:fixture.current.item.link,playing:true});
   const open=descendants(music).find(n=>n.tagName==='button' && n.textContent===fixture.current.item.title);
   await open.fire('click');
   assert.equal(backend.opened,fixture.current.item.link);
@@ -1198,4 +1198,17 @@ test('theme and shortcut commands reveal the target without changing preferences
   await settings()[0].fire('click');
   assert.ok(get('media-shortcuts').scrolled);
   assert.ok(!backend.calls.some(({cmd})=>['palette_action','patch_settings','open_music_link'].includes(cmd)));
+});
+
+test('typing a song title cannot add it to favorites or listen later with Enter',async()=>{
+  const {open,search,option,key,fixture,backend}=await paletteFixture();
+  await open();
+  await search(fixture.current.item.title);
+  assert.equal(option('favorite'),undefined);
+  assert.equal(option('later'),undefined);
+  const link=fixture.current.item.link;
+  assert.equal(option('link-'+link)['aria-selected'],'true');
+  await key('Enter');
+  assert.equal(backend.opened,link);
+  assert.ok(!backend.calls.some(c=>c.args?.request?.action==='mark'));
 });

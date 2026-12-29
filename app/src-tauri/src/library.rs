@@ -271,9 +271,13 @@ pub enum Request {
         mark: String,
         enabled: bool,
         listen: Option<u64>,
+        #[serde(default)]
+        playing: bool,
     },
     Forget {
         link: String,
+        #[serde(default)]
+        playing: bool,
     },
     Create {
         name: String,
@@ -340,6 +344,7 @@ impl Catalog {
                 mark,
                 enabled,
                 listen,
+                ..
             } => {
                 let collection = mark
                     .strip_prefix("collection:")
@@ -375,7 +380,7 @@ impl Catalog {
                     }
                 }
             }
-            Request::Forget { link } => self.saved.retain(|s| s.item.link != link),
+            Request::Forget { link, .. } => self.saved.retain(|s| s.item.link != link),
             Request::Create { name } => {
                 if self.collections.len() >= MAX_COLLECTIONS {
                     return Err(FULL);
@@ -769,13 +774,19 @@ impl Library {
         discreet: bool,
     ) -> Result<Value, &'static str> {
         let data = self.data.as_mut().ok_or(READ)?;
-        if query.view == "quick" {
-            if let Request::Mark { link, .. } = &request {
-                // A palette mark always targets the track shown when it opened.
-                // Existing saved rows must not bypass that identity check.
-                if discreet || !current.is_some_and(|item| item.link == *link) {
-                    return Err(MISSING);
-                }
+        // A track change or a discreet session can invalidate a visible
+        // Now playing row even when the same song is already in Saved.
+        let playing_link = match &request {
+            Request::Mark { link, playing, .. } if *playing || query.view == "quick" => Some(link),
+            Request::Forget {
+                link,
+                playing: true,
+            } => Some(link),
+            _ => None,
+        };
+        if let Some(link) = playing_link {
+            if discreet || !current.is_some_and(|item| item.link == *link) {
+                return Err(MISSING);
             }
         }
         let now = now_ms();
@@ -950,6 +961,40 @@ mod tests {
     }
 
     #[test]
+    fn now_playing_rejects_stale_edits_without_blocking_the_saved_list() {
+        let path = fixture("now-playing");
+        let mut lib = Library::open(path.clone());
+        let first = Item::current(&song(A, 1)).unwrap();
+        let second = Item::current(&song(B, 1)).unwrap();
+        lib.data.as_mut().unwrap().add(first.clone()).unwrap();
+        for action in [
+            json!({"action":"mark","link":first.link,"playing":true,"mark":"later","enabled":true}),
+            json!({"action":"forget","link":first.link,"playing":true}),
+        ] {
+            assert_eq!(
+                lib.manage(
+                    request(action.clone()),
+                    Query::default(),
+                    Some(&second),
+                    false
+                ),
+                Err(MISSING)
+            );
+            assert_eq!(
+                lib.manage(request(action), Query::default(), None, true),
+                Err(MISSING)
+            );
+        }
+        assert!(!path.exists());
+        let mark = request(
+            json!({"action":"mark","link":first.link,"playing":false,"mark":"later","enabled":true}),
+        );
+        lib.manage(mark, Query::default(), None, true).unwrap();
+        assert!(Catalog::read(&path).unwrap().saved[0].later);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn palette_marks_recheck_the_track_and_discreet_mode_before_writing() {
         let path = fixture("palette");
         let mut lib = Library::open(path.clone());
@@ -963,6 +1008,7 @@ mod tests {
                     mark: "favorite".into(),
                     enabled: true,
                     listen: None,
+                    playing: false,
                 },
                 Query {
                     view: "quick".into(),
@@ -1019,6 +1065,7 @@ mod tests {
         data.edit(
             Request::Forget {
                 link: item.link.clone(),
+                playing: false,
             },
             None,
         )

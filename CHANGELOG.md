@@ -4,6 +4,8 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
+**0.1.16 (Windows and Linux)**
+
 ### Added
 
 - Open the command palette with Ctrl+K, the tray or the Commands button.
@@ -23,6 +25,13 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 - Keep up to 16 local settings profiles and ten recent restore points.
 - Inspect local storage on demand. Clear player cache, temporary files,
   diagnostic logs, lyric offsets or saved lyric choices independently.
+
+### Fixed
+
+- Searching for the playing song by title no longer selects a favorite
+  or Listen later action just because the title appears beside it.
+- Now playing rejects edits if the track changes or a discreet session
+  begins before the edit reaches the library. Saved items remain editable.
 
 ## [0.1.15] - 2026-12-26
 

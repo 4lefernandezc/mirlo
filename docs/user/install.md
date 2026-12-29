@@ -56,7 +56,7 @@ Installers are published on the GitHub Releases page
 In PowerShell, compare the file hash with the one in `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Mirlo_0.1.15_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mirlo_0.1.16_x64-setup.exe -Algorithm SHA256
 ```
 
 ## Install
@@ -101,7 +101,7 @@ the extracted folder moves or deletes the whole copy, including your session.
   Download the new ZIP from the releases page and replace `mirlo.exe`,
   keeping your `data\` folder.
 - Verify the ZIP the same way as the installers:
-   `Get-FileHash .\Mirlo_0.1.15_portable_x64.zip -Algorithm SHA256` and compare
+   `Get-FileHash .\Mirlo_0.1.16_portable_x64.zip -Algorithm SHA256` and compare
   with `SHA256SUMS.txt`.
 
 ## Linux (AppImage / .deb)
@@ -140,6 +140,8 @@ Portable Windows copies use `data\` next to `mirlo.exe`:
 | Path | Content |
 | --- | --- |
 | `config.json` | Your settings (editable by hand while the app is closed). |
+| `settings-library.json` | Named settings profiles and recent preference backups. |
+| `music-library.json` | Saved music links, favorites, collections and optional listening history. |
 | `webview2-profile\` | The persistent browser profile (Google session, caches). |
 | `playback.json` | Saved track, position and play/pause state. |
 | `window-state.json` | Windows window size/position restored on the next launch. |

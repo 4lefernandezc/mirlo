@@ -7,9 +7,9 @@ Windows uses WebView2; Linux uses WebKitGTK. Twenty renderer extensions add
 appearance, playback and audio controls. See [architecture](docs/architecture.md)
 and [user documentation](docs/user/settings.md).
 
-Current version: **0.1.15** (Windows and Linux).
+Current source version: **0.1.16** (Windows and Linux).
 
-Unreleased changes on the stable codebase
+Version 0.1.16 additions and safeguards:
 
 - The command palette uses the local Settings window at `#commands`.
   Keep `palette_action` local, whitelist player operations and never
@@ -18,8 +18,9 @@ Unreleased changes on the stable codebase
   Ctrl+K default yields to existing bindings. Settings uses Ctrl+K
   outside shortcut capture.
 - Quick library lookup runs on demand. Keep history out of blank searches
-  and discreet sessions. Recheck the current track before marking it and
-  keep local favorites independent of the official Like action.
+  and discreet sessions. A song title beside a command is display-only.
+  Recheck the current track before edits from the palette or Now playing.
+  Keep local favorites independent of the official Like action.
 
 - My library is served from local Settings and the tray. Keep
   `manage_library` local. Store only canonical YouTube Music references,
@@ -243,8 +244,9 @@ python3 -B tools/tests/test_updater_manifest.py
 
 With Mirlo closed, `./tools/tests/desktop.test.ps1` on Windows reuses
 the debug executable and a temporary profile for hidden login, restore and
-a local shortcut. Add `-SmartPause` for local silent audio, simulated
-lock and power messages and repeated A-B seeks. It does not change the
+a local shortcut. Add `-SmartPause` for local silent audio, history with
+restoration disabled, simulated lock and power messages and repeated
+A-B seeks. It does not change the
 system login entry, lock the desktop or suspend the computer.
 
 The [application checks](app/README.md#checks) also cover GTK update

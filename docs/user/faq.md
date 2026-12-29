@@ -67,6 +67,21 @@ Restart Mirlo to apply a new binding.
 Precise volume has optional global volume bindings, empty/disabled by default.
 App shortcuts work on X11, not Wayland; Linux media keys use MPRIS.
 
+## Why does Ctrl+K open something else?
+
+Mirlo gives an existing shortcut priority over the command palette's
+default player binding. Open **Commands** in Settings or select **Command
+palette** in the tray. To assign another combination, open **General →
+Playback shortcuts**, edit **Command palette** and restart Mirlo.
+
+## Will restoring my settings replace my music library?
+
+Your favorites, collections and optional listening history stay in
+`music-library.json`. Settings exports, profiles and backups leave that
+file alone. To keep a separate copy of your music library, quit Mirlo
+from the tray and copy the file from the [data folder](#where-are-the-data-and-logs).
+Treat that copy as private.
+
 ## How does Discord presence work?
 
 On Windows, enable Discord Rich Presence and run the Discord client.
@@ -118,5 +133,6 @@ renderer isolation.
 ## How do I remove the app and my session?
 
 See [uninstall](install.md#uninstall). Uninstalling the program preserves data.
-Deleting the relevant data folder removes saved settings, logs and the
-browser session. A portable copy's application data is in its extracted folder.
+Deleting the relevant data folder removes saved settings, local backups,
+your music library, listening history and logs. Windows also stores the
+browser session there. A portable copy's data is in its extracted folder.

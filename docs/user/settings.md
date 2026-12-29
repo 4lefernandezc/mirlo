@@ -1,6 +1,7 @@
 # Settings and sleep timer
 
-The command palette, My library, local history, settings profiles, backups and storage are [unreleased](../../CHANGELOG.md#unreleased).
+This guide covers Mirlo 0.1.16. See the [changelog](../../CHANGELOG.md)
+for changes by version and release status.
 
 Open Settings with the sliders button in the player, from the tray menu or
 with `mirlo.exe --settings`.

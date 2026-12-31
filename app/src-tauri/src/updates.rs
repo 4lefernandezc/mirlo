@@ -6,7 +6,10 @@
 //! public key in `tauri.conf.json` and installed after user confirmation.
 //! Windows portable, Linux packages and unpacked copies update manually.
 
+use crate::{sleep_timer::now_ms, AppState, SettingsPage, SETTINGS_WINDOW};
+use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::logging::{log_error, log_info};
@@ -19,6 +22,95 @@ const STARTUP_DELAY: Duration = Duration::from_secs(30);
 
 const RELEASES_URL: &str = "https://github.com/4lefernandezc/mirlo/releases/latest";
 static CHECKING: AtomicBool = AtomicBool::new(false);
+
+const DAY: u64 = 86_400_000;
+static PROGRESS: Mutex<(&str, Option<u8>)> = Mutex::new(("idle", None));
+
+pub fn installed_notes() -> &'static str {
+    static NOTES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NOTES.get_or_init(|| {
+        let notes: Value = serde_json::from_str(include_str!("../../ui/release-notes.json"))
+            .expect("embedded release notes");
+        release_notes(notes[locale::settings_language()].as_str())
+    })
+}
+
+pub fn snapshot(after: u64) -> Value {
+    let (phase, percent) = *PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+    json!({"phase":phase, "percent":percent, "after":after})
+}
+
+fn progress(app: &AppHandle, phase: &'static str, percent: Option<u8>) {
+    // Only publish transitions or whole percentage points to local Settings.
+    let mut last = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+    if *last == (phase, percent) {
+        return;
+    }
+    *last = (phase, percent);
+    drop(last);
+    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+        let payload = json!({"phase":phase,"percent":percent});
+        let _ = window.eval(format!("window.mirloUpdateProgress?.({payload})"));
+    }
+}
+
+fn percentage(received: u64, total: Option<u64>) -> Option<u8> {
+    total
+        .filter(|n| *n > 0)
+        .map(|n| ((received as u128 * 100 / n as u128).min(100)) as u8)
+}
+
+fn due(config: &crate::Config, now: u64) -> bool {
+    config.update_check && config.update_after <= now
+}
+
+fn defer(app: &AppHandle, later: bool) -> Result<u64, ()> {
+    let state = app.state::<AppState>();
+    let mut current = state.config.lock().map_err(|_| ())?;
+    let mut next = current.clone();
+    next.update_after = if later {
+        now_ms().saturating_add(DAY)
+    } else {
+        0
+    };
+    crate::config::save(&next).map_err(|_| ())?;
+    *current = next;
+    Ok(current.update_after)
+}
+
+#[tauri::command]
+pub async fn update_action(app: AppHandle, action: String) -> Result<Value, ()> {
+    match action.as_str() {
+        "check" => {
+            // A simultaneous tray check can already own the updater. Return
+            // its current state even if no new progress event is dispatched.
+            check(app.clone(), true).await;
+            let after = app
+                .state::<AppState>()
+                .config
+                .lock()
+                .map_err(|_| ())?
+                .update_after;
+            Ok(snapshot(after))
+        }
+        "later" | "resume" => Ok(snapshot(defer(&app, action == "later")?)),
+        _ => Err(()),
+    }
+}
+
+fn release_notes(body: Option<&str>) -> String {
+    let notes: String = body
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(900)
+        .collect();
+    if notes.trim().is_empty() {
+        RELEASES_URL.to_owned()
+    } else {
+        notes.trim().to_owned()
+    }
+}
 
 // Tauri uses the APPIMAGE path as the replacement target. A .deb or source
 // build must never install an image, even with an inherited APPIMAGE variable.
@@ -66,7 +158,14 @@ pub fn check_on_startup(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(STARTUP_DELAY);
-        tauri::async_runtime::spawn(check(app, false));
+        let enabled = app
+            .state::<AppState>()
+            .config
+            .lock()
+            .is_ok_and(|cfg| due(&cfg, now_ms()));
+        if enabled {
+            tauri::async_runtime::spawn(check(app, false));
+        }
     });
 }
 
@@ -80,12 +179,18 @@ async fn check(app: AppHandle, interactive: bool) {
     if CHECKING.swap(true, Ordering::AcqRel) {
         return;
     }
+    progress(&app, "checking", None);
     if let Err(err) = run(&app, interactive).await {
+        progress(&app, "checkFailed", None);
         log_error!("update check failed: {err}");
         if let Some(message) = check_notice(
             interactive,
             locale::settings_language() == "es",
-            Err(&err.to_string()),
+            Err(if locale::settings_language() == "es" {
+                "Comprueba tu conexión y vuelve a intentarlo."
+            } else {
+                "Check your connection and try again."
+            }),
         ) {
             prompt(&app, &message, false).await;
         }
@@ -132,6 +237,7 @@ async fn run(
     let es = locale::settings_language() == "es";
     let current = app.package_info().version.to_string();
     let Some(update) = app.updater()?.check().await? else {
+        progress(app, "current", None);
         log_info!("update check: {current} is up to date");
         if let Some(message) = check_notice(interactive, es, Ok(&current)) {
             prompt(app, &message, false).await;
@@ -151,6 +257,13 @@ async fn run(
             update.version
         )
     };
+    let notes = release_notes(
+        update.raw_json["mirloNotes"][locale::settings_language()]
+            .as_str()
+            .or(update.body.as_deref()),
+    );
+    let available = format!("{available}\n\n{notes}");
+    progress(app, "available", None);
     if let Some(instructions) = manual_instructions(app, es) {
         prompt(
             app,
@@ -166,14 +279,29 @@ async fn run(
         "Download and install it now? The app will restart."
     };
     let confirmed = prompt(app, &format!("{available}\n\n{question}"), true).await;
+    if !confirmed {
+        return Ok(());
+    }
+    crate::open_settings_page(app, SettingsPage::Updates);
+    progress(app, "downloading", None);
+    let mut received = 0_u64;
     let result = install_if_confirmed(
         confirmed,
-        update.download(|_, _| {}, || {}),
+        update.download(
+            |bytes, total| {
+                received = received.saturating_add(bytes as u64);
+                progress(app, "downloading", percentage(received, total));
+            },
+            || progress(app, "verifying", None),
+        ),
         || {
             crate::save_playback(&app.state::<crate::AppState>());
             crate::window_state::persist();
         },
-        |bytes| update.install(bytes),
+        |bytes| {
+            progress(app, "installing", None);
+            update.install(bytes)
+        },
         || {
             log_info!("update {} installed; restarting", update.version);
             app.restart();
@@ -182,12 +310,29 @@ async fn run(
     .await;
     if let Err(err) = result {
         log_error!("update installation failed: {err}");
-        let message = if es {
-            "No se pudo instalar la actualización."
-        } else {
-            "Could not install the update."
+        let installing = PROGRESS.lock().is_ok_and(|s| s.0 == "installing");
+        progress(
+            app,
+            if installing {
+                "installFailed"
+            } else {
+                "downloadFailed"
+            },
+            None,
+        );
+        let message = match (installing, es) {
+            (true, true) => {
+                "No se pudo instalar la actualización. Comprueba los permisos y el espacio libre."
+            }
+            (true, false) => "Could not install the update. Check permissions and free space.",
+            (false, true) => {
+                "Falló la descarga o la firma. Comprueba la conexión. No se instaló nada."
+            }
+            (false, false) => {
+                "Download or signature check failed. Check your connection. Nothing was installed."
+            }
         };
-        prompt(app, &format!("{message}\n\n{err}"), false).await;
+        prompt(app, message, false).await;
     }
     Ok(())
 }
@@ -195,7 +340,9 @@ async fn run(
 #[cfg(target_os = "windows")]
 async fn prompt(app: &AppHandle, text: &str, confirm: bool) -> bool {
     let hwnd = app
-        .get_webview_window(crate::MAIN_WINDOW)
+        .get_webview_window(SETTINGS_WINDOW)
+        .filter(|w| w.is_visible().unwrap_or(false))
+        .or_else(|| app.get_webview_window(crate::MAIN_WINDOW))
         .and_then(|window| window.hwnd().ok());
     if confirm {
         return crate::dialog::confirm(hwnd, text, dialog_title());
@@ -250,6 +397,41 @@ async fn prompt(app: &AppHandle, text: &str, confirm: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{can_replace_appimage, check_notice, install_if_confirmed};
+
+    #[test]
+    fn postponement_progress_and_untrusted_notes_are_bounded() {
+        let notes: serde_json::Value =
+            serde_json::from_str(include_str!("../../ui/release-notes.json")).unwrap();
+        assert_eq!(notes["version"], env!("CARGO_PKG_VERSION"));
+        for language in ["es", "en"] {
+            assert!(notes[language].as_str().unwrap().chars().count() > 40);
+        }
+        let cfg = crate::Config {
+            update_after: 500,
+            ..Default::default()
+        };
+        assert!(!super::due(&cfg, 499));
+        assert!(super::due(&cfg, 500));
+        assert!(!super::due(
+            &crate::Config {
+                update_check: false,
+                ..cfg
+            },
+            501
+        ));
+        assert_eq!(super::percentage(5, Some(20)), Some(25));
+        assert_eq!(super::percentage(u64::MAX, Some(3)), Some(100));
+        assert_eq!(super::percentage(1, Some(0)), None);
+        assert_eq!(super::percentage(5, None), None);
+        assert_eq!(super::release_notes(Some("é\0\nA")), "é\nA");
+        assert_eq!(super::release_notes(None), super::RELEASES_URL);
+        assert_eq!(
+            super::release_notes(Some(&"ñ".repeat(1000)))
+                .chars()
+                .count(),
+            900
+        );
+    }
 
     #[test]
     fn current_version_and_check_errors_are_shown_only_on_request() {

@@ -81,6 +81,12 @@ pub struct Config {
     pub restore_context: bool,
     pub restore_section: bool,
     pub language: String,
+    pub high_contrast: bool,
+    pub reduce_motion: bool,
+    pub settings_scale: u8,
+    /// Only set on creation, never imported from a settings snapshot.
+    pub guide_pending: bool,
+    pub update_after: u64,
     pub tray_title: bool,
     pub keep_active: bool,
     pub reduce_background_usage: bool,
@@ -121,6 +127,11 @@ impl Default for Config {
             restore_context: false,
             restore_section: false,
             language: "system".into(),
+            high_contrast: false,
+            reduce_motion: false,
+            settings_scale: 100,
+            guide_pending: false,
+            update_after: 0,
             tray_title: false,
             keep_active: true,
             reduce_background_usage: true,
@@ -178,6 +189,7 @@ impl Config {
             plugins.clear();
         }
         serde_json::json!({"plugins":plugins, "adblock":self.adblock, "keepActive": self.keep_active,
+            "guidePending":self.guide_pending && !safe,
             "discreet":discreet, "safeMode":safe,"playback":self.playback_options()})
     }
 
@@ -210,8 +222,11 @@ impl Config {
                 | "restore_section"
                 | "tray_title"
                 | "keep_active"
+                | "high_contrast"
+                | "reduce_motion"
                 | "reduce_background_usage"
                     if value.is_boolean() => {}
+                "settings_scale" if matches!(value.as_u64(), Some(100 | 110 | 125 | 150)) => {}
                 "language" if matches!(value.as_str(), Some("es" | "en" | "system")) => {}
                 "desktop_shortcuts"
                     if value.as_object().is_some_and(|m| {
@@ -280,8 +295,11 @@ pub fn profile_dir() -> PathBuf {
 /// when the file is missing or invalid. Older versions are normalized in
 /// memory (additive changes only; no field renames yet).
 pub fn load() -> Config {
-    let path = config_path();
-    match std::fs::read_to_string(&path) {
+    load_from(&config_path())
+}
+
+fn load_from(path: &Path) -> Config {
+    match std::fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<Config>(&text) {
             Ok(mut config) => {
                 // Older Settings allowed zero, which always behaved like 1%.
@@ -299,6 +317,10 @@ pub fn load() -> Config {
                 log_error!("config.json invalid ({err}); using defaults");
                 Config::default()
             }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Config {
+            guide_pending: true,
+            ..Config::default()
         },
         Err(_) => Config::default(),
     }
@@ -379,6 +401,47 @@ pub fn ensure_stored(config: &Config) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_only_starts_for_new_profiles_and_accessibility_is_local() {
+        let dir = std::env::temp_dir().join(format!("mirlo-new-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let initial = load_from(&path);
+        assert!(initial.guide_pending);
+        assert_eq!(initial.for_player(false, false)["guidePending"], true);
+        assert_eq!(initial.for_player(false, true)["guidePending"], false);
+        std::fs::write(&path, br#"{"version":4}"#).unwrap();
+        let existing = load_from(&path);
+        assert!(!existing.guide_pending);
+        let cfg = existing
+            .patched(
+                serde_json::json!({"high_contrast":true,"reduce_motion":true,"settings_scale":125}),
+            )
+            .unwrap();
+        save_to(&path, &cfg).unwrap();
+        assert_eq!(load_from(&path), cfg);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        for bad in [
+            serde_json::json!({"update_after":0}),
+            serde_json::json!({"guide_pending":true}),
+            serde_json::json!({"settings_scale":0}),
+            serde_json::json!({"settings_scale":101}),
+            serde_json::json!({"high_contrast":"yes"}),
+        ] {
+            assert!(cfg.patched(bad).is_err());
+        }
+        let player = cfg.for_player(false, false);
+        for k in [
+            "settings_scale",
+            "reduce_motion",
+            "high_contrast",
+            "update_after",
+        ] {
+            assert!(player.get(k).is_none());
+        }
+    }
 
     #[test]
     fn background_savings_is_live_local_and_backwards_compatible() {

@@ -2,7 +2,7 @@
 // are injected into the remote page.
 'use strict';
 window.installCommandPalette = ({node,t,el,invoke,normalized,rows,shortcuts,jumpToSetting,
-  runtime,config,timer,setTimer,saved,status}) => {
+  runtime,config,timer,setTimer,saved,status,route}) => {
   const trigger=el('commands');
   const labels=new Map(shortcuts.map(([key,title])=>[key,title]));
   const playback=['play_pause','next','previous','repeat','mute','volumeUp','volumeDown',
@@ -252,12 +252,16 @@ window.installCommandPalette = ({node,t,el,invoke,normalized,rows,shortcuts,jump
     if (fragment==='#commands') return open();
     keepSettings();
     if (dialog?.open) hide();
+    if (fragment==='#welcome' || fragment==='#updates') {
+      window.mirloLibrary(false);
+      return route(fragment);
+    }
     return window.mirloLibrary(fragment==='#library');
   };
   trigger.disabled=false;
   trigger.addEventListener('click',open);
   document.addEventListener('keydown',event=>{
-    if (event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey ||
+    if (el('welcome-dialog')?.open || event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey ||
         event.shiftKey || event.metaKey || event.key.toLowerCase()!=='k') return;
     event.preventDefault();
     if (!event.repeat) return open();

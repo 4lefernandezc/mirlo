@@ -7,7 +7,12 @@ WebView2 on Windows and WebKitGTK on Linux. The application has no Node.js
 runtime. Windows uses the installed WebView2 runtime; the Linux AppImage
 includes WebKitGTK and its multimedia dependencies.
 
-**Version 0.1.16 (Windows and Linux).** Press **Ctrl+K** to search commands,
+**Version 0.1.17 (in development for Windows and Linux).** New profiles
+highlight the Settings button. Open **General → Getting started** to run
+setup or replay the guide. Settings also includes accessibility preferences,
+extension diagnostics and update controls.
+
+Press **Ctrl+K** to search commands,
 settings and your local music library. Save favorites, organize collections
 and optionally record listening history on this device. Back up preferences,
 switch between profiles and preview changes before restoring them.

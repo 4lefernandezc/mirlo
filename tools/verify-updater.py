@@ -50,6 +50,24 @@ def verify(folder, repository, tag):
             raise ValueError(f"Signature mismatch for {platform}")
 
 
+def add_notes(folder, tag, notes):
+    """Add localized display text to the draft manifest only. Never touch signed files."""
+    path = folder / "latest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    version = tag.removeprefix("v")
+    if notes.get("version") != version or manifest.get("version", "").removeprefix("v") != version:
+        raise ValueError("Release notes do not match this version")
+    for lang in ("en", "es"):
+        text = notes.get(lang)
+        if not isinstance(text, str) or not text.strip() or len(text) > 900:
+            raise ValueError("Missing or oversized release notes")
+    manifest["notes"] = notes["en"]
+    manifest["mirloNotes"] = {lang: notes[lang] for lang in ("en", "es")}
+    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 if __name__ == "__main__":
     verify(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    if len(sys.argv) == 5:
+        add_notes(Path(sys.argv[1]), sys.argv[3], json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")))
     print("Windows and Linux manifest entries match the draft assets.")

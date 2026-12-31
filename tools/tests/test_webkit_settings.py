@@ -53,6 +53,7 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'get_sleep_timer') return {id:0, mode:'off'};
     if (cmd === 'patch_settings') {
       Object.assign(settings.plugins, args.patch.plugins || {});
+      for (const key of ['high_contrast','reduce_motion','settings_scale']) if(key in args.patch) settings[key]=args.patch[key];
       return settings;
     }
     throw Error(cmd);
@@ -69,6 +70,33 @@ window.__TAURI_INTERNALS__ = {
   check(document.querySelectorAll('article[data-plugin]').length === 20, 'extension count');
   check(!el('notifications') && el('notice').textContent.includes('X11'), 'platform notice');
   check(window.innerWidth === 640, 'unexpected test viewport ' + innerWidth);
+  await window.mirloRoute('#welcome');
+  check(el('welcome-dialog').open && document.activeElement.id==='welcome-heading', 'welcome focus');
+  check(!el('welcome-discord_rpc') && el('welcome-language'), 'platform setup');
+  el('welcome-next').click();
+  el('welcome-close_to_tray').click();
+  el('welcome-skip').click();
+  check(!el('welcome-dialog').open && !settings.close_to_tray,'skip without write');
+  el('accessibility').open=true;
+  el('high_contrast').click();
+  el('reduce_motion').click();
+  el('settings-scale').value='150';
+  el('settings-scale').dispatchEvent(new Event('change'));
+  await new Promise(resolve=>setTimeout(resolve,60));
+  check(document.documentElement.dataset.contrast==='true' && document.documentElement.dataset.motion==='reduce','visual aids');
+  check(getComputedStyle(document.body).fontSize==='21px' && getComputedStyle(el('reload')).transitionDuration==='0s','size and motion');
+  check(document.documentElement.scrollWidth<=innerWidth,'scaled layout');
+  el('settings-scale').value='100';
+  el('settings-scale').dispatchEvent(new Event('change'));
+  await new Promise(resolve=>setTimeout(resolve,40));
+  document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',ctrlKey:true,cancelable:true}));
+  check(document.activeElement===el('search'),'keyboard search focus');
+  el('search').value='alto contraste';
+  el('search').dispatchEvent(new Event('input'));
+  el('search').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+  check(document.activeElement===el('accessibility').querySelector('summary'),'keyboard search jump');
+  el('category').value='';
+  el('category').dispatchEvent(new Event('change'));
   check(document.documentElement.scrollWidth <= window.innerWidth, 'horizontal overflow');
   el('settings-library').open = true;
   el('settings-storage').open = true;

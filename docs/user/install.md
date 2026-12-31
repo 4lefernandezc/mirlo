@@ -153,10 +153,15 @@ own profile layout; `webview2-profile` is the Windows profile directory.
 ## Updates
 
 Mirlo checks for updates silently at startup (can be disabled in Settings →
-*Check for updates on startup*) and on demand from the tray menu
-(*Check for updates…*). Installed copies download the signed installer from
-this repository's releases, verify it against the bundled public key, and
-install it only after you confirm a prompt; the app then restarts. Portable
+*Check for updates on startup*) and on demand from the tray menu or
+**Settings → General → Updates**. This panel includes notes for the
+installed version. Pause startup checks for 24 hours or resume them early.
+Manual checks still work during the pause.
+
+When an update is available, the prompt includes release notes when
+provided. Confirm to download the installer. Settings shows progress
+when the server supplies a download size. Mirlo verifies the signature
+against its bundled public key before installation and restart. Portable
 copies are updated by hand (see *Portable* above).
 
 Linux 0.1.13 logs update results without showing a prompt. Replace that

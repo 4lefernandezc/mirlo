@@ -26,17 +26,21 @@ def player_page():
 <script>
 window.onerror = message => { document.title = 'Failed ' + message; };
 const failures = [];
+let focused = false, guides = 0, opened = 0;
+document.hasFocus = () => focused;
 const ids = __IDS__;
-const plugins = Object.fromEntries(ids.map(id => [id, { enabled: ['navigation','synced-lyrics'].includes(id) }]));
+const plugins = Object.fromEntries(ids.map(id => [id, { enabled: ['navigation','synced-lyrics','settings-button'].includes(id) }]));
 let requests = 0;
 window.fetch = async () => { requests++; throw Error('Unexpected request'); };
 document.getElementById('movie_player').getVideoData = () => ({ video_id:'dummy', title:'Title', author:'Artist' });
 window.__MIRLO_BOOT__ = { language: 'es', sandboxFallback: true };
 window.__TAURI_INTERNALS__ = {
   async invoke(cmd, args) {
-    if (cmd === 'get_player_config') return { plugins, discreet: true };
+    if (cmd === 'get_player_config') return { plugins, discreet: true, guidePending: true };
+    if (cmd === 'open_settings') { opened += args?.welcome ? 2 : 1; return; }
     if (cmd === 'report_player_state') {
       if (args.kind === 'plugin-failed') failures.push(args.data.id);
+      if (args.kind === 'guide-shown') guides++;
       return;
     }
     throw Error(cmd);
@@ -53,6 +57,30 @@ window.__TAURI_INTERNALS__ = {
   check(ids.length === 20 && host.ids().join() === ids.join(), 'registration order');
   check(!failures.length, 'extensions ' + failures.join());
   check(host.get('navigation').buttonContainer.isConnected, 'navigation buttons');
+  const guide = () => document.getElementById('mirlo-first-guide');
+  const settingsButton = document.getElementById('mirlo-settings-button');
+  check(settingsButton && !guide() && !guides, 'wait for focus');
+  focused = true;
+  window.dispatchEvent(new Event('focus'));
+  check(guide()?.textContent.includes('Bienvenido') && guides === 1, 'first guide');
+  check(guide().getBoundingClientRect().top > settingsButton.getBoundingClientRect().bottom, 'positioned below button');
+  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  window.dispatchEvent(new Event('focus'));
+  check(!guide() && !document.getElementById('mirlo-guide-spot') && !settingsButton.hasAttribute('data-guide'), 'guide cleanup');
+  window.dispatchEvent(new Event('resize'));
+  check(window.__mirlo.showGuide() && guide(), 'manual replay');
+  guide().querySelector('button:last-child').click();
+  check(!guide() && guides === 1, 'dismiss replay');
+  window.__mirlo.showGuide();
+  guide().querySelector('button').click();
+  check(!guide() && opened === 2 && guides === 1, 'optional setup');
+  window.__mirlo.showGuide();
+  settingsButton.click();
+  check(!guide() && opened === 3, 'settings button dismisses guide');
+  check(window.__mirlo.extensionHealth()['settings-button'] === 'started', 'settings health');
+  settingsButton.remove();
+  check(window.__mirlo.extensionHealth()['settings-button'] === 'missing', 'disconnected button');
+  document.getElementById('right-content').append(settingsButton);
   const lyrics = host.get('synced-lyrics');
   check(lyrics.button.isConnected, 'lyrics button');
   lyrics.button.click();

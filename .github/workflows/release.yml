@@ -144,8 +144,16 @@ jobs:
           mkdir -p assets
           gh release view "$GITHUB_REF_NAME" --json assets > assets/release-assets.json
           gh release download "$GITHUB_REF_NAME" --pattern "Mirlo_*" --pattern "latest.json" --dir assets
+          # Finalize only the draft's unsigned updater metadata. Compare the
+          # re-downloaded manifest with the exact local bytes before publishing sums.
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          python3 -B tools/verify-updater.py assets "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" app/ui/release-notes.json
+          gh release upload "$GITHUB_REF_NAME" assets/latest.json --clobber
+          gh release download "$GITHUB_REF_NAME" --pattern latest.json --dir confirmed
+          cmp assets/latest.json confirmed/latest.json
+          gh release view "$GITHUB_REF_NAME" --json assets > assets/release-assets.json
           python3 -B tools/verify-updater.py assets "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
           cd assets
           sha256sum Mirlo_* > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          gh release upload "${{ github.ref_name }}" SHA256SUMS.txt
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt

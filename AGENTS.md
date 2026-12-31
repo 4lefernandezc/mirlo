@@ -7,7 +7,24 @@ Windows uses WebView2; Linux uses WebKitGTK. Twenty renderer extensions add
 appearance, playback and audio controls. See [architecture](docs/architecture.md)
 and [user documentation](docs/user/settings.md).
 
-Current source version: **0.1.16** (Windows and Linux).
+Current source version: **0.1.17** (Windows and Linux).
+
+Version 0.1.17 additions and safeguards:
+
+- Only a missing config starts a new guide. The Settings button waits for
+  focus, visibility and layout, then reports `guide-shown` once. Keep all
+  setup fields and the optional tour in local Settings. Skip and Escape
+  discard changes. Apply a single validated field patch on explicit save.
+- Settings → Appearance → Accessibility controls local text scale, contrast
+  and reduced motion. Older archives preserve these fields. Never import
+  first-run state or the update deferral deadline from a settings snapshot.
+- `inspect_extensions`, `show_guide` and `update_action` are local only.
+  Inspect on demand using fixed scripts. Return only known extension IDs
+  and states. Failure counters live for one process and survive recovery.
+- Manual update checks bypass the 24-hour startup deferral. Show progress
+  only in local Settings. Keep confirmation and updater signature checks.
+  Match `app/ui/release-notes.json` to the source version and include both
+  languages in draft updater metadata. Never rewrite signed artifacts.
 
 Version 0.1.16 additions and safeguards:
 
@@ -172,6 +189,8 @@ on restart. Current verification limits are listed in
 ```text
 app/ui/                      Embedded Settings and recovery pages
 app/ui/command-palette.js    Local commands, quick search and navigation
+app/ui/experience.js         Setup, accessibility, updates and extension health
+app/src-tauri/src/experience.rs  Guide replay and restricted on-demand checks
 app/src-tauri/src/lib.rs      Shell, commands, tray, windows and hotkeys
 app/src-tauri/src/bridge.js   Player bridge and extension host
 app/src-tauri/src/activity.rs    Lock, sleep and default output signals

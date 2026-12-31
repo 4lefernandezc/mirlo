@@ -28,11 +28,14 @@ try {
         WindowStyle = 'Hidden'
     }
     if ($SmartPause) {
-        # Only replace the selector and song identity in this disposable renderer.
+        # Provide a predictable toolbar host and silent media only in this disposable renderer.
         $source = $launch.Environment.MIRLO_DEV_SRC
         $copy = Join-Path $dir.FullName 'renderer'
         $null = [IO.Directory]::CreateDirectory((Join-Path $copy 'src'))
         Copy-Item -LiteralPath (Join-Path $source 'plugins') -Destination $copy -Recurse
+        $guide = Join-Path $copy 'plugins/settings-button.js'
+        $script = [IO.File]::ReadAllText($guide).Replace("waitForElement('#right-content', 20000)", "waitForElement('body', 20000)")
+        [IO.File]::WriteAllText($guide, $script)
         $bridge = [IO.File]::ReadAllText((Join-Path $source 'src/bridge.js'))
         $bridge = $bridge.Replace('const findVideo = () => ', 'const findVideo = () => mirloTestMedia || ')
         $bridge = $bridge.Replace('function mediaIdentity() {', "function mediaIdentity() { if (mirloTestMedia) return 'fixture';")
@@ -67,6 +70,7 @@ try {
         notifications = $false
         discord_rpc = $false
         start_hidden = $true
+        guide_pending = [bool]$SmartPause
         login_resume = [bool]$SmartPause
         resume_playback = !$SmartPause
         pause_lock = [bool]$SmartPause
@@ -88,6 +92,13 @@ try {
     if ($i -eq 60 -or ($player.MainWindowHandle -ne [IntPtr]::Zero -and $player.MainWindowTitle -notlike '*-siw')) {
         throw 'Expected the player to start hidden.'
     }
+    $cfgPath = Join-Path $dir.FullName 'config.json'
+    if ($SmartPause) {
+        Start-Sleep -Milliseconds 700
+        if (!(Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json).guide_pending) {
+            throw 'The hidden player consumed the welcome guide.'
+        }
+    }
     $second = Start-Process @launch -ArgumentList '--show'
     if (!$second.WaitForExit(7000)) { throw 'Single instance did not return.' }
     Start-Sleep -Seconds 2
@@ -103,6 +114,12 @@ try {
             throw "Missing media event $Name."
         }
         Wait-MirloEvent 'playing-1'
+        for ($i = 0; $i -lt 50; $i++) {
+            if (!(Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json).guide_pending) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($i -eq 50) { throw 'The restored player did not show the guide.' }
+        Write-Host 'First-run guide waited for the player to be restored.'
         # The first advancing sample is stored independently of session resume.
         for ($i = 0; $i -lt 80; $i++) {
             $music = Get-Content -LiteralPath $musicPath -Raw | ConvertFrom-Json -AsHashtable

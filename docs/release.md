@@ -20,6 +20,12 @@ It uses `gh release view --json assets` to match API download IDs, uploaded
 file names and sizes against this draft.
 The updater separately verifies each downloaded bundle using its public key.
 
+Keep the version and both localized summaries in `app/ui/release-notes.json`
+in sync with the build. The draft checksums job validates the manifest,
+adds English `notes` and bilingual `mirloNotes` to `latest.json`, and uploads
+only that metadata again. It compares the downloaded result byte for byte
+and checks the platform URLs and signatures again before writing checksums.
+
 ## Signing
 
 The updater public key is embedded at `plugins.updater.pubkey` in

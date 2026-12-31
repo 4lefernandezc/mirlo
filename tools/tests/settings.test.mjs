@@ -43,7 +43,7 @@ test('runtime and timer controls stay local to the Settings window', () => {
   const player = permissions('main');
   const settings = permissions('settings');
   assert.deepEqual(player, ['allow-get-player-config','allow-set-plugin-config','allow-lyrics-timing','allow-report-player-state','allow-open-settings']);
-  for (const cmd of ['get-config', 'manage-settings', 'manage-storage', 'manage-library', 'palette-action', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
+  for (const cmd of ['get-config', 'manage-settings', 'manage-storage', 'manage-library', 'inspect-extensions', 'show-guide', 'update-action', 'palette-action', 'get-settings-runtime', 'patch-settings', 'get-sleep-timer', 'set-sleep-timer', 'restart-app','set-session-mode','reset-plugin','reload-player']) {
     assert.ok(settings.includes(`allow-${cmd}`));
     assert.ok(!player.includes(`allow-${cmd}`));
   }
@@ -113,6 +113,15 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
   }, __TAURI_INTERNALS__: { async invoke(cmd, args) {
     backend.calls.push({ cmd, args: args && copy(args) });
     if (cmd === 'manage_settings' || cmd === 'manage_storage' || cmd === 'manage_library') return backend.manage(cmd,copy(args));
+    if (cmd === 'show_guide') {
+      if (backend.guideUnavailable) throw Error();
+      return;
+    }
+    if (cmd === 'inspect_extensions') return backend.health || {};
+    if (cmd === 'update_action') {
+      if (args.action === 'check') return null;
+      return {phase:'idle',after:args.action === 'later' ? Date.now()+86400000 : 0};
+    }
     if (cmd === 'get_settings_locale') return language;
     if (cmd === 'get_settings_runtime') return copy(runtime);
     if (cmd === 'get_plugin_manifest') return copy(manifest);
@@ -181,6 +190,7 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
     clearInterval: id => { intervals[id - 1] = null; } });
   vm.runInContext(ui('settings-i18n.js'), context);
   vm.runInContext(ui('settings-controls.js'), context);
+  vm.runInContext(ui('experience.js'), context);
   vm.runInContext(ui('equalizer.js'), context);
   vm.runInContext(ui('theme-editor.js'), context);
   vm.runInContext(ui('settings-manager.js'), context);
@@ -480,6 +490,133 @@ test('a tray change refreshes recovery mode on focus and preserves unapplied set
   await window.onfocus();
   assert.equal(document.getElementById('safeMode').checked, false);
   assert.doesNotMatch(ids.status.textContent, /Reload required/);
+});
+
+test('welcome saves one patch, supports retry and preserves unrelated plugin fields', async () => {
+  const {window,document,backend}=await load('en');
+  const get=document.getElementById;
+  const next=()=>get('welcome-next').fire('click');
+  window.location.hash='#welcome';
+  await window.mirloRoute('#welcome');
+  assert.equal(window.location.hash,'');
+  assert.ok(get('welcome-dialog').open);
+  assert.ok(get('welcome-heading').focused);
+  get('welcome-language').value='es';
+  await get('welcome-language').fire('change');
+  await next();
+  get('welcome-autostart').checked=true;
+  await get('welcome-autostart').fire('change');
+  await next();
+  get('welcome-plugins-precise-volume-enabled').checked=true;
+  await get('welcome-plugins-precise-volume-enabled').fire('change');
+  await next();
+  await get('welcome-back').fire('click');
+  assert.equal(get('welcome-plugins-precise-volume-enabled').checked,true);
+  await next();
+  get('welcome-media_shortcuts-play_pause').value='Ctrl+Alt+P';
+  await get('welcome-media_shortcuts-play_pause').fire('input');
+  const writes=()=>backend.calls.filter(c=>c.cmd==='patch_settings');
+  assert.equal(writes().length,0);
+  backend.failNext=true;
+  await next();
+  assert.ok(get('welcome-dialog').open && !get('welcome-dialog').inert);
+  assert.equal(backend.config.autostart,undefined);
+  await next();
+  assert.equal(writes().length,2);
+  assert.deepEqual(writes()[1].args.patch,{language:'es',autostart:true,
+    plugins:{'precise-volume':{enabled:true}},media_shortcuts:{play_pause:'Ctrl+Alt+P'}});
+  assert.equal(backend.config.plugins['precise-volume'].savedVolume,37);
+  assert.ok(backend.reloaded);
+  assert.equal(get('welcome-dialog').open,false);
+});
+
+test('skipping setup, taking the tour and replaying the guide never write preferences', async () => {
+  const {document,backend,ids}=await load('es',{windows:false});
+  const get=document.getElementById;
+  await get('start-welcome').fire('click');
+  assert.ok(!get('welcome-discord_rpc'));
+  get('welcome-start_hidden').checked=true;
+  await get('welcome-start_hidden').fire('change');
+  await get('welcome-dialog').fire('cancel');
+  assert.ok(!get('welcome-dialog').open);
+  await get('start-tour').fire('click');
+  assert.match(get('welcome-description').textContent,/Ctrl\+K/);
+  await get('welcome-next').fire('click');
+  assert.match(get('welcome-heading').textContent,/biblioteca/i);
+  await get('welcome-next').fire('click');
+  assert.match(get('welcome-heading').textContent,/bandeja/);
+  await get('welcome-next').fire('click');
+  assert.ok(!get('welcome-dialog').open);
+  await get('replay-guide').fire('click');
+  assert.equal(backend.calls.at(-1).cmd,'show_guide');
+  backend.guideUnavailable=true;
+  await get('replay-guide').fire('click');
+  assert.match(ids.status.textContent,/modo seguro/);
+  assert.ok(!backend.calls.some(c=>c.cmd==='patch_settings'));
+});
+
+test('accessibility applies immediately and rejects a failed save without changing the style', async () => {
+  const {document,backend,root}=await load();
+  const get=document.getElementById;
+  get('settings-scale').value='125';
+  await get('settings-scale').fire('change');
+  assert.equal(backend.config.settings_scale,125);
+  assert.equal(root.dataset.scale,'125');
+  get('high_contrast').checked=true;
+  await get('high_contrast').fire('change');
+  assert.equal(root.dataset.contrast,'true');
+  backend.failNext=true;
+  get('reduce_motion').checked=true;
+  await get('reduce_motion').fire('change');
+  assert.equal(root.dataset.motion,'system');
+  assert.equal(get('reduce_motion').checked,false);
+});
+
+test('local updates support deferral, manual checks, progress and failed verification', async () => {
+  const {window,document,backend}=await load('en',{windows:true,installedNotes:'Fixture notes',diagnostics:{version:'0.1.17'}});
+  const get=document.getElementById;
+  await window.mirloRoute('#updates');
+  assert.ok(get('updates').open);
+  assert.match(get('updates').textContent,/Fixture notes/);
+  await get('defer-update').fire('click');
+  assert.equal(backend.calls.at(-1).args.action,'later');
+  assert.match(get('defer-update').textContent,/Resume/);
+  await get('check-update').fire('click');
+  assert.equal(backend.calls.at(-1).args.action,'check');
+  window.mirloUpdateProgress({phase:'downloading',percent:42});
+  assert.equal(get('update-progress').value,42);
+  assert.equal(get('update-progress').hidden,false);
+  assert.equal(get('check-update').disabled,true);
+  window.mirloUpdateProgress({phase:'downloadFailed'});
+  assert.match(get('update-state').textContent,/Nothing was installed/);
+  assert.ok(get('update-progress').hidden && !get('check-update').disabled);
+  await get('defer-update').fire('click');
+  assert.equal(backend.calls.at(-1).args.action,'resume');
+});
+
+test('extension diagnostics use fixed labels and disable a single plugin in recovery',async()=>{
+  const {document,backend}=await load('en',{windows:true,diagnostics:{
+    failedPlugins:['precise-volume'],failureCounts:{'precise-volume':2},title:'private track'
+  }});
+  const get=document.getElementById;
+  backend.health={'settings-button':'missing',token:'personal'};
+  assert.ok(!backend.calls.some(c=>c.cmd==='inspect_extensions'));
+  await get('diagnostics-refresh').fire('click');
+  assert.equal(get('extension-health').children.length,20);
+  assert.match(get('support-summary').value,/Control missing/);
+  assert.match(get('support-summary').value,/Errors this session 2/);
+  assert.doesNotMatch(get('support-summary').value,/personal|private track/);
+  assert.ok(!get('disable-user-theme'));
+  await get('diagnostic-mode').fire('click');
+  assert.equal(get('safeMode').checked,true);
+  assert.match(get('support-summary').value,/Safe mode/);
+  await get('disable-settings-button').fire('click');
+  assert.deepEqual(backend.calls.filter(c=>c.cmd==='patch_settings').at(-1).args.patch,
+    {plugins:{'settings-button':{enabled:false}}});
+  assert.equal(get('enabled-settings-button').checked,false);
+  assert.equal(backend.config.plugins['precise-volume'].savedVolume,37);
+  await get('diagnostic-mode').fire('click');
+  assert.equal(get('safeMode').checked,false);
 });
 
 test('session switches do not write preferences and support data excludes account details', async () => {

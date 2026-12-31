@@ -50,7 +50,14 @@ const CATEGORY_FIELDS: &[(&str, &[&str])] = &[
     ("Sound", &[]),
     (
         "Appearance",
-        &["tray_title", "minimize_to_tray", "close_to_tray"],
+        &[
+            "tray_title",
+            "minimize_to_tray",
+            "close_to_tray",
+            "high_contrast",
+            "reduce_motion",
+            "settings_scale",
+        ],
     ),
     ("Integrations", &["notifications", "discord_rpc"]),
 ];
@@ -114,11 +121,18 @@ impl Snapshot {
         let config = Config::default()
             .patched(self.settings.clone())
             .map_err(|_| INVALID)?;
+        // Snapshots written through 0.1.16 predate the three accessibility fields.
+        let mut expected = Self::capture(&config, manifest);
+        for key in ["high_contrast", "reduce_motion", "settings_scale"] {
+            if self.settings.get(key).is_none() {
+                expected.settings.as_object_mut().unwrap().remove(key);
+            }
+        }
         if config
             .desktop_shortcuts
             .keys()
             .any(|key| matches!(key.as_str(), "volumeUp" | "volumeDown"))
-            || Self::capture(&config, manifest) != *self
+            || expected != *self
         {
             return Err(INVALID.into());
         }
@@ -145,6 +159,9 @@ impl Snapshot {
                 continue;
             }
             for &key in keys {
+                if self.settings.get(key).is_none() {
+                    continue;
+                }
                 diff(category, key, &next[key], &self.settings[key], &mut changes);
                 next[key] = self.settings[key].clone();
             }
@@ -547,6 +564,32 @@ mod tests {
         ));
         fs::create_dir(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn accessibility_is_portable_without_overwriting_new_fields_from_legacy_files() {
+        let manifest = plugins::manifest();
+        let manifest = manifest.as_array().unwrap();
+        let cfg = Config {
+            high_contrast: true,
+            settings_scale: 150,
+            reduce_motion: true,
+            guide_pending: true,
+            update_after: 123,
+            ..Default::default()
+        };
+        let mut snap = Snapshot::capture(&cfg, manifest);
+        let categories = ["Appearance".to_string()];
+        let (next, changes) = snap
+            .plan(&Config::default(), &categories, manifest)
+            .unwrap();
+        assert_eq!(changes.as_array().unwrap().len(), 3);
+        assert_eq!(next.settings_scale, 150);
+        assert!(!next.guide_pending && next.update_after == 0);
+        for k in ["high_contrast", "reduce_motion", "settings_scale"] {
+            snap.settings.as_object_mut().unwrap().remove(k);
+        }
+        assert_eq!(snap.plan(&cfg, &categories, manifest).unwrap().0, cfg);
     }
 
     #[test]

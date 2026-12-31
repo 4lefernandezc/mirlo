@@ -4,6 +4,23 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
+**0.1.17 (Windows and Linux)**
+
+### Added
+
+- Find the Settings button on first launch. Run optional setup or replay
+  the guide and a short tour from General → Getting started.
+- Adjust contrast, motion and text size in Settings, My library and the
+  command palette. Use Ctrl+F to search settings and Enter to reach a match.
+- Review installed release notes, check for updates in Settings and pause
+  automatic startup checks for 24 hours. See available notes before
+  confirming installation, download progress and clearer failure messages.
+- Inspect individual extensions on demand. Review repeated errors, missing
+  controls and possible preference conflicts in the local support summary.
+  Switch to safe mode and disable specific extensions before returning.
+- Include English and Spanish release notes in the draft updater manifest.
+  Existing settings archives preserve accessibility options they lack.
+
 ## [0.1.16] - 2026-12-29
 
 ### Added

@@ -1,7 +1,7 @@
 //! Process-only modes, privacy-safe diagnostics and tray state.
 use crate::{config::Config, data_root, locale, plugins, AppState};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tauri::{menu::MenuItem, AppHandle, Manager};
 
 #[derive(Default)]
@@ -11,6 +11,7 @@ pub struct Session {
     pub failed_keys: Vec<&'static str>,
     pub reload_pending: bool,
     failed_plugins: BTreeSet<&'static str>,
+    failures: BTreeMap<&'static str, u16>,
     codecs: Option<[bool; 4]>,
 }
 
@@ -34,6 +35,8 @@ impl Session {
             "plugin-failed" => {
                 if let Some(plugin) = plugins::PLUGINS.iter().find(|p| data["id"] == p.id) {
                     self.failed_plugins.insert(plugin.id);
+                    let count = self.failures.entry(plugin.id).or_default();
+                    *count = count.saturating_add(1);
                 }
             }
             "plugins-ready" if !self.safe => {
@@ -56,6 +59,7 @@ impl Session {
             "shortcuts": shortcuts.saturating_sub(self.failed_keys.len()),
             "failedKeys": self.failed_keys,
             "failedPlugins": self.failed_plugins,
+            "failureCounts": self.failures,
         })
     }
 }
@@ -436,6 +440,11 @@ mod tests {
         assert_eq!(summary["failedPlugins"], json!(["equalizer"]));
         s.report("bridge-ready", &json!({}));
         assert_eq!(s.diagnostics(0)["failedPlugins"], json!([]));
+        s.report("plugin-failed", &json!({"id":"equalizer"}));
+        assert_eq!(s.diagnostics(0)["failureCounts"], json!({"equalizer":2}));
+        s.failures.insert("equalizer", u16::MAX);
+        s.report("plugin-failed", &json!({"id":"equalizer"}));
+        assert_eq!(s.failures["equalizer"], u16::MAX);
     }
     #[test]
     fn timing_is_bounded_per_current_song_and_disabled_in_discreet_sessions() {

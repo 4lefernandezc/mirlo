@@ -742,6 +742,13 @@
   function makePluginContext(id) {
     return {
       id,
+      guidePending: id === 'settings-button' && !!config.guidePending,
+      guideShown() {
+        if (id === 'settings-button' && config.guidePending) {
+          config.guidePending = false;
+          report('guide-shown', {});
+        }
+      },
       // init already obtained one restricted snapshot for this document.
       getConfig: async () => effectivePluginConfig(id),
       setConfig: async (partial) => {
@@ -752,6 +759,7 @@
           try {
             def.onConfigChange(merged);
           } catch (err) {
+            report('plugin-failed', { id });
             console.error(`[mirlo:${id}] onConfigChange failed`, err);
           }
         }
@@ -1270,8 +1278,34 @@
     async getConfig() {
       return refreshConfig();
     },
-    openSettings() {
-      return invoke('open_settings');
+    // Inspect the extension instances only on request. A missing button
+    // means its host has disappeared or failed to attach, not an exception.
+    extensionHealth() {
+      if (config.safeMode) return {};
+      const result = {};
+      for (const id of moduleIds) {
+        const def = pluginRegistry.get(id);
+        if (!startedPlugins.has(id)) {
+          result[id] = activePlugins.has(id) ? 'starting' : 'off';
+          continue;
+        }
+        const control = id === 'settings-button' || id === 'synced-lyrics' ? def.button :
+          id === 'quality-changer' || id === 'navigation' ? def.buttonContainer :
+          id === 'captions-selector' ? def.captionsSettingsButton : undefined;
+        result[id] = control && !control.isConnected ? 'missing' :
+          def.onPlayerApiReady && !hostState.api ? 'waiting' : 'started';
+      }
+      return result;
+    },
+    guideAvailable() {
+      return !config.safeMode && !!pluginRegistry.get('settings-button')?.button?.isConnected;
+    },
+    showGuide() {
+      if (config.safeMode) return false;
+      return pluginRegistry.get('settings-button')?.guide?.() === true;
+    },
+    openSettings(welcome = false) {
+      return invoke('open_settings', welcome ? { welcome: true } : undefined);
     },
     setDiscreet,
     setKeepActive,

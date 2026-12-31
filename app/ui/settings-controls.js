@@ -22,7 +22,7 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
     return label;
   }
 
-  function general() {
+  function general(experience) {
     const language = select('language', 'Mirlo language', [
       ['system', 'System language'], ['es', 'Español'], ['en', 'English'],
     ], () => config().language || 'system', language => ({ language }), 'restart');
@@ -51,6 +51,7 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
         try {
           await invoke('set_session_mode', { mode: key, enabled: input.checked });
           runtime()[key] = input.checked;
+          if (key === 'safeMode') experience.sessionChanged();
           status(t('Session updated.'));
         } catch (_) {
           input.checked = !!runtime()[key];
@@ -61,7 +62,7 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
     }
   }
 
-  function diagnostics() {
+  function diagnostics(experience) {
     const box = node('details', undefined, 'plugin diagnostics');
     box.appendChild(node('summary', t('Local diagnostics')));
     const output = node('textarea');
@@ -81,10 +82,10 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
         ['Desktop', d.display], ['Codecs', codecs], ['Registered shortcuts', d.shortcuts],
         ['Unavailable shortcuts', list(d.failedKeys)], ['Extension errors', list(d.failedPlugins)],
         ['Renderer isolation disabled', yesNo(d.sandboxFallback)],
-      ].map(([name,value]) => t(name) + '    ' + value).join('\n');
+      ].map(([name,value]) => t(name) + '    ' + value).concat(experience.summary() || []).join('\n');
     };
     const refresh = async () => {
-      try { await refreshRuntime(); render(); }
+      try { await refreshRuntime(); await experience.inspect(); }
       catch (_) { status(t('Could not refresh diagnostics.'), true); }
     };
     const actions = node('div', undefined, 'actions');
@@ -101,6 +102,7 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
       }));
     box.addEventListener('toggle', () => { if (box.open) refresh(); });
     box.append(node('p', t('The summary excludes tracks, account details, paths and shortcut combinations.'), 'desc'), output, actions);
+    experience.attach(box, render);
     render();
     row(box, 'General', () => true, true);
     const info = runtime().diagnostics;

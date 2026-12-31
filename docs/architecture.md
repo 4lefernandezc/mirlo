@@ -241,7 +241,17 @@ their respective extensions. Lyric timing is scoped to the active non-ad
 track. The command rejects access in recovery and discreet modes.
 `capabilities/settings.json` grants the local window the full preferences,
 manifest, locale, runtime diagnostics, patches, resets, session modes, timers,
-profile and backup management, storage actions, reload and restart. There is no remote filesystem path command.
+profile and backup management, storage actions, reload and restart.
+Only Settings can request `show_guide`, `inspect_extensions` or `update_action`.
+There is no remote filesystem path command.
+
+A new config sets `guide_pending`. On the first focused, visible display
+of the Settings button, the player sends `guide-shown` through the existing
+report channel. A successful save consumes the flag. The optional setup
+form lives at `#welcome` in local Settings and saves one field patch.
+Guide replay and diagnostics use fixed player queries with a three-second
+timeout. Only allowlisted statuses for known extension IDs reach Settings.
+No periodic inspection runs. Failure counts saturate and reset on exit.
 
 `session.rs` keeps recovery and discreet mode in memory. Recovery skips the
 extension registration callback entirely, including theme CSS. Discreet mode
@@ -371,6 +381,9 @@ operations fail. **That fallback loses renderer isolation**, logs a warning
 and displays a notice in the player and Settings. `.deb`/source builds do
 not run the AppImage probe.
 
+Startup checks respect a local deferral timestamp. Manual checks share the
+same single-flight updater. Only local Settings receives progress changes,
+at whole percentage points or when the update phase changes.
 The updater checks the GitHub release manifest, verifies signatures against
 the embedded public key and installs only after confirmation. Linux uses GTK
 dialogs on the event loop. Only Tauri AppImage bundles with an existing image

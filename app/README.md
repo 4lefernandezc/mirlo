@@ -266,7 +266,8 @@ node --test tools/tests/*.test.mjs
 
 With Mirlo closed, `./tools/tests/desktop.test.ps1 -SmartPause` runs the
 Windows debug executable with a temporary profile and a silent media
-fixture. It checks that listening history records progress independently
+fixture. It checks that the first-run guide waits for the window to be
+restored and that listening history records progress independently
 of session restoration, then exercises overlapping pause signals, A-B
 seeks and a player-only shortcut.
 
@@ -274,7 +275,8 @@ On Windows with Mirlo closed, run `./tools/tests/settings-profile.test.ps1`
 after a debug build. It uses Node 24 and WebView2's local debug port with
 a temporary profile. It opens the palette through a test-only F9 player
 binding with global shortcuts disabled, searches the local history, checks
-Ctrl+K in Settings and dispatches repeat. It checks backup, restore, cache,
+Ctrl+K in Settings and dispatches repeat. It checks setup cancellation,
+contrast, update deferral, extension status, backup, restore, cache,
 log cleanup and recovery mode. It also exercises local favorites, collection
 membership, history deletion and reloading saved links with a synthetic
 listen. To test alongside an installed instance,

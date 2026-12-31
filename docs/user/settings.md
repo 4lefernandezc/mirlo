@@ -1,10 +1,40 @@
 # Settings and sleep timer
 
-This guide covers Mirlo 0.1.16. See the [changelog](../../CHANGELOG.md)
+This guide covers Mirlo 0.1.17. See the [changelog](../../CHANGELOG.md)
 for changes by version and release status.
 
 Open Settings with the sliders button in the player, from the tray menu or
 with `mirlo.exe --settings`.
+
+## Getting started
+
+A new Mirlo profile highlights the sliders button in the top bar once
+the player is visible and focused. **Got it** or **Escape** dismisses the
+hint. Clicking the highlighted button opens regular Settings. **Open
+settings** in the hint opens the optional setup wizard.
+
+In **General → Getting started**, choose **Set up Mirlo**, **Locate the
+Settings button** or **Take a quick tour**. The tour introduces commands,
+the local library and the tray. Replaying the highlight requires the player
+to be loaded with the Settings button enabled and safe mode off.
+
+Setup covers language, palette, login and window behavior, autoplay,
+extensions, privacy and media shortcuts. **Back** preserves edits while
+you move between steps. **Skip** and **Escape** discard them. **Save
+choices** writes only changed fields. Follow any reload or restart notice.
+Existing profiles can open setup without resetting their preferences.
+
+## Accessibility
+
+Open **Appearance → Accessibility** to use higher contrast, reduce motion
+or choose 100%, 110%, 125% or 150% text size. Changes apply immediately
+to Settings, My library and the command palette. Player text uses the
+separate theme editor. The local interface also respects the operating
+system's reduced-motion preference.
+
+Use **Tab** and **Shift+Tab** to navigate. In Settings, **Ctrl+F** focuses
+search. **Enter** jumps to the first matching setting and **Escape** clears
+the search field. Result counts are announced to assistive technology.
 
 ## Command palette and quick search
 
@@ -208,6 +238,18 @@ the loop and prevents new marks until the timer ends or is cancelled.
   supported codecs, shortcut status, extension errors and any disabled
   renderer isolation warning. **Copy summary** copies it for your review.
   It excludes account details, file paths, URLs, key combinations and songs.
+
+Open **Local diagnostics** or select **Refresh** to inspect extension status.
+The current page may still be waiting for the player. A missing control
+means a Settings, navigation, lyrics, caption or quality button is detached.
+Possible conflicts cover album colors with a custom theme and startup pause
+with automatic playback. Review these hints before changing preferences.
+
+Errors are counted until Mirlo quits, including across player reloads.
+Choose **Run without extensions** to troubleshoot. **Disable** turns off
+one switchable extension without erasing its preferences. Select **Return
+to normal mode** to reload the other extensions. Outside safe mode, use
+**Reload player** after disabling an extension.
 
 ## Settings profiles and backups
 

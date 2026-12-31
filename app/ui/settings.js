@@ -3,7 +3,7 @@
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
   const el = (id) => document.getElementById(id);
   const categories = ['General', 'Playback', 'Sound', 'Appearance', 'Integrations'];
-  let controls;
+  let controls, experience;
   let refreshGroup;
   let drawTheme;
   function jumpToPlugin(id) {
@@ -20,13 +20,18 @@
     el('enabled-only').checked = false;
     filter();
     target.scrollIntoView({block:'center'});
-    target.querySelector('summary, input:not(:disabled), select:not(:disabled), button:not(:disabled)')?.focus({preventScroll:true});
+    const control = target.querySelector('summary, input:not(:disabled), select:not(:disabled), button:not(:disabled)');
+    if (control) {
+      control.focus({preventScroll:true});
+      control.scrollIntoView({block:'nearest'});
+    }
   }
   let lastSaveFailed = false;
   async function refreshRuntime() {
     runtime = await invoke('get_settings_runtime');
     pendingReload = runtime.reloadPending ?? pendingReload;
     updateRecovery();
+    if (runtime.update) experience?.displayUpdate(runtime.update);
     const palette=el('shortcut-palette');
     if (palette && !palette.disabled && document.activeElement!==palette && typeof runtime.paletteKey==='string') {
       palette.value=runtime.paletteKey;
@@ -122,6 +127,9 @@
         [...group.general.children].every((child) => child.hidden);
     }
     el('empty').hidden = visible > 0;
+    const count = el('search-count');
+    if (count) count.textContent = query || category || el('enabled-only').checked ?
+      translate('Matching settings') + ' · ' + visible : '';
   }
 
   function save(input, apply, resetId) {
@@ -131,6 +139,7 @@
         const patch = typeof input === 'function' ? input() : input;
         fullConfig = resetId ? await invoke('reset_plugin', { pluginId: resetId }) : await invoke('patch_settings', { patch });
         lastSaveFailed = false;
+        experience?.style();
         if (apply === 'reload') pendingReload = true;
         // The native assignments survive a player reload and closing Settings.
         // A runtime query failure must never roll back an already saved field.
@@ -237,6 +246,7 @@
 
   const managerLabels = new Map([
     ...generalFields.map(([key,label])=>[key,label]),
+    ['high_contrast','High contrast'],['reduce_motion','Reduce motion'],['settings_scale','Settings text size'],
     ['language','Mirlo language'],['resume_playback','Restore playback'],['resume_paused','Restore in pause'],
   ]);
 
@@ -370,6 +380,7 @@
       const scope = controls.select('scope-' + key,'Shortcut scope', [['global','Global'],['local','Player only']],
         () => (fullConfig.local_shortcuts?.[key] ?? (key==='palette')) ? 'local':'global',
         mode => ({local_shortcuts:{[key]:mode==='local'}}),'restart');
+      scope.children[0].setAttribute('aria-label', translate('Shortcut scope') + ' · ' + translate(title));
       widget.appendChild(scope);
       options.appendChild(widget);
     }
@@ -438,6 +449,7 @@
     if (!plugin.always) {
       const toggle = node('input');
       toggle.type = 'checkbox';
+      toggle.id = 'enabled-' + plugin.id;
       toggle.setAttribute('aria-label', `${translate('Enable')} ${translate(plugin.name)}`);
       bind(toggle, enabled, (value) => ({ plugins: { [plugin.id]: { enabled: value } } }), 'reload');
       head.appendChild(toggle);
@@ -449,7 +461,12 @@
     }
     controls.reset(plugin,head,() => refreshers.forEach(fn => fn()));
     article.appendChild(head);
-    if (plugin.description) article.appendChild(node('p', translate(plugin.description), 'desc'));
+    if (plugin.description) {
+      const desc = node('p', translate(plugin.description), 'desc');
+      desc.id = 'description-' + plugin.id;
+      if (!plugin.always) head.children[0].setAttribute('aria-describedby',desc.id);
+      article.appendChild(desc);
+    }
     const options = node('div', undefined, 'options');
     if (plugin.id === 'user-theme') {
       drawTheme = window.renderMirloTheme({
@@ -643,7 +660,11 @@
         node, t:translate, config:()=>fullConfig, runtime:()=>runtime, save, bind, invoke, status,
         row:addRow, refreshRuntime,
       });
-      controls.general();
+      experience = window.installExperience({
+        node, t:translate, row:addRow, el, config:()=>fullConfig, runtime:()=>runtime, controls, bind,
+        status, invoke, save, manifest, saved:()=>saveQueue, jumpToSetting,
+      });
+      controls.general(experience);
       renderTimer();
       renderGeneral();
       renderLink();
@@ -653,14 +674,15 @@
         node, t:translate, row:addRow, status, run:manage, categories, labels:managerLabels, manifest, jump:jumpToPlugin,
       });
       window.renderMusicLibrary({node, t:translate, invoke, status, el});
-      controls.diagnostics();
+      controls.diagnostics(experience);
       for (const plugin of manifest) renderPlugin(plugin);
       window.installCommandPalette({
-        node, t:translate, invoke, el, normalized, rows, shortcuts, jumpToSetting, status,
+        node, t:translate, invoke, el, normalized, rows, shortcuts, jumpToSetting, status, route:experience.route,
         timer:()=>timerState, setTimer, runtime:()=>runtime, config:()=>fullConfig, saved:()=>saveQueue,
       });
       for (const id of ['search', 'category', 'enabled-only', 'reload']) el(id).disabled = false;
       filter();
+      experience.route(window.location?.hash);
       let applied = false;
       try {
         applied = window.sessionStorage.getItem('mirlo.settings.applied') === '1';
@@ -703,6 +725,26 @@
     if (lastSaveFailed || !runtime.restartPending) return;
     try { await invoke('restart_app'); }
     catch (_) { status(translate('Could not restart Mirlo.'),true); }
+  });
+  // Ctrl+F and Enter provide a short keyboard path to the first match.
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey ||
+        event.shiftKey || event.metaKey || event.key.toLowerCase() !== 'f' ||
+        !el('music').hidden || el('command-dialog')?.open || el('welcome-dialog')?.open) return;
+    event.preventDefault();
+    el('search').focus();
+    el('search').select();
+  });
+  el('search').addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      el('search').value = '';
+      filter();
+    } else if (event.key === 'Enter') {
+      const first = rows.find(row => !row.element.hidden);
+      if (first) { event.preventDefault(); jumpToSetting(first); }
+    }
   });
   el('search').addEventListener('input', filter);
   el('category').addEventListener('change', filter);

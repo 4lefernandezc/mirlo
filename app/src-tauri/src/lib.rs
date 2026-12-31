@@ -16,6 +16,7 @@ mod desktop;
 #[cfg(target_os = "windows")]
 mod dialog;
 mod discord;
+mod experience;
 mod hotkeys;
 mod library;
 mod locale;
@@ -294,6 +295,8 @@ enum SettingsPage {
     Preferences,
     Library,
     Commands,
+    Welcome,
+    Updates,
 }
 
 /// Opens (or focuses) the local settings window served from `ui/`.
@@ -305,6 +308,8 @@ fn open_settings_window(app: &AppHandle, destination: SettingsPage) {
         SettingsPage::Preferences => "",
         SettingsPage::Library => "#library",
         SettingsPage::Commands => "#commands",
+        SettingsPage::Welcome => "#welcome",
+        SettingsPage::Updates => "#updates",
     };
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
         let _ = window.eval(format!("window.mirloRoute?.('{fragment}')"));
@@ -517,6 +522,8 @@ fn get_settings_runtime(state: tauri::State<'_, AppState>) -> Result<Value, Stri
         "reloadPending": session.reload_pending,
         "safeMode": session.safe,
         "discreet": session.discreet,
+        "installedNotes": updates::installed_notes(),
+        "update": updates::snapshot(config.update_after),
         "diagnostics": session.diagnostics(shortcuts)
     }))
 }
@@ -806,6 +813,10 @@ fn report_player_state(
     kind: String,
     data: Value,
 ) {
+    if kind == "guide-shown" {
+        experience::acknowledge(&state);
+        return;
+    }
     if matches!(
         kind.as_str(),
         "bridge-ready" | "plugin-failed" | "plugins-ready"
@@ -1075,8 +1086,12 @@ fn reload_player(app: AppHandle) -> Result<(), String> {
 
 /// Opens the local settings window from the player page (top-bar button).
 #[tauri::command]
-fn open_settings(app: AppHandle) {
-    open_settings_detached(&app);
+fn open_settings(app: AppHandle, welcome: Option<bool>) {
+    if welcome == Some(true) {
+        open_settings_page(&app, SettingsPage::Welcome);
+    } else {
+        open_settings_detached(&app);
+    }
 }
 
 #[tauri::command]
@@ -1305,6 +1320,9 @@ pub fn run() {
             get_plugin_manifest,
             get_settings_locale,
             get_settings_runtime,
+            experience::inspect_extensions,
+            experience::show_guide,
+            updates::update_action,
             patch_settings,
             get_sleep_timer,
             set_sleep_timer,

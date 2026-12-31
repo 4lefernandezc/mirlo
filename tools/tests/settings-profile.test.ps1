@@ -132,6 +132,31 @@ await shortcut();
 await waitFor(el('command-dialog')+'.open');
 await click('command-close');
 await waitFor('!'+el('command-dialog')+'.open');
+// Exercise local setup, recovery diagnostics and update deferral without
+// network checks or changes to the real login entry.
+await check("window.mirloRoute('#welcome')");
+await waitFor(el('welcome-dialog')+".open");
+await click('welcome-next');
+await click('welcome-start_hidden');
+await click('welcome-skip');
+assert.equal(await check(el('start_hidden')+'.checked'),false);
+await check(el('accessibility')+'.open=true');
+await click('high_contrast');
+await waitFor("document.documentElement.dataset.contrast==='true'");
+await click('high_contrast');
+await waitFor("document.documentElement.dataset.contrast==='false'");
+await check("window.mirloRoute('#updates')");
+await waitFor(el('updates')+".open");
+assert.match(await check(el('updates')+'.textContent'),/first launch/);
+await click('defer-update');
+await waitFor(el('defer-update')+".textContent.includes('Resume')");
+await click('defer-update');
+await waitFor(el('defer-update')+".textContent.includes('24 hours')");
+await check(el('diagnostics-refresh')+".closest('details').open=true");
+await waitFor(el('extension-health')+'.children.length===20');
+assert.match(await check(el('support-summary')+'.value'),/Safe mode/);
+assert.doesNotMatch(await check(el('support-summary')+'.value'),/Fixture|abcdefghijk/);
+await check(el('category')+".value='';"+el('category')+".dispatchEvent(new Event('change'))");
 const done = "document.querySelector('#settings-library fieldset:enabled')";
 await check(el('settings-library')+'.open=true');
 await sleep(200);
@@ -220,7 +245,7 @@ clearTimeout(timer);
         throw 'Music library did not persist.'
     }
     if (($library | ConvertTo-Json -Depth 50) -match 'abcdefghijk') { throw 'History leaked into settings.' }
-    Write-Host 'WebView2 palette shortcut, search, actions, settings, backup, restore, cache, log cleanup, recovery, music library and history passed.'
+    Write-Host 'WebView2 setup, accessibility, updates, extension status, palette shortcut, search, actions, settings, backup, restore, cache, log cleanup, recovery, music library and history passed.'
 } finally {
     if ($process) {
         if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }

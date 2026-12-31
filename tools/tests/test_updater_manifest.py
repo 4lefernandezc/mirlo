@@ -6,7 +6,9 @@ import tempfile
 import unittest
 
 
-verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-updater.py"))["verify"]
+helpers = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-updater.py"))
+verify = helpers["verify"]
+add_notes = helpers["add_notes"]
 
 
 class UpdaterManifest(unittest.TestCase):
@@ -26,6 +28,19 @@ class UpdaterManifest(unittest.TestCase):
 
     def check(self):
         (self.folder / "latest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+        verify(self.folder, "example/repo", "v1.2.3")
+
+    def test_add_notes_only_changes_release_text(self):
+        self.check()
+        notes = {"version": "1.2.3", "en": "Changes", "es": "Cambios"}
+        for bad in ({"version": "stale"}, {"en": ""}, {"es": 5}, {"en": "x" * 901}):
+            with self.assertRaises(ValueError):
+                add_notes(self.folder, "v1.2.3", {**notes, **bad})
+        add_notes(self.folder, "v1.2.3", notes)
+        result = json.loads((self.folder / "latest.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["notes"], "Changes")
+        self.assertEqual(result["mirloNotes"]["es"], "Cambios")
+        self.assertEqual(result["platforms"], self.manifest["platforms"])
         verify(self.folder, "example/repo", "v1.2.3")
 
     def test_both_targets(self):

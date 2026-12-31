@@ -4,7 +4,7 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 
 ## [Unreleased]
 
-**0.1.17 (Windows and Linux)**
+## [0.1.17] - 2026-12-31
 
 ### Added
 

@@ -244,24 +244,29 @@ window.installExperience = ({ node, t, row, el, config, runtime, controls, bind,
   // manifest labels and fixed states in the support report, never page text.
   const list = node('div',undefined,'extension-health');
   list.id = 'extension-health';
-  const recovery = button('diagnostic-mode','Run without extensions',async () => {
-    recovery.disabled = true;
+  const recovery = button('diagnostic-mode','Run without extensions',() => setSafeMode(!runtime().safeMode));
+  async function setSafeMode(enabled) {
+    if (recovery.disabled) return;
+    const checkbox = el('safeMode');
+    recovery.disabled = checkbox.disabled = true;
     try {
       await saved();
-      const enabled = !runtime().safeMode;
       await invoke('set_session_mode',{mode:'safeMode',enabled});
       runtime().safeMode = enabled;
-      el('safeMode').checked = enabled;
       sessionChanged();
       status(t('Session updated.'));
     } catch (_) { status(t('Could not change the session.'),true); }
-    finally { recovery.disabled = false; }
-  });
+    finally {
+      checkbox.checked = !!runtime().safeMode;
+      recovery.disabled = checkbox.disabled = false;
+    }
+  }
   const recoveryNote = node('small',t('Safe mode reloads the player for this session. Disable a problem extension before returning to normal mode.'));
   const names = {started:'Running', starting:'Starting…', waiting:'Awaiting player', off:'Disabled',
     missing:'Control missing', failed:'Extension error', safe:'Safe mode', unknown:'Unavailable', pending:'Reload required'};
   let inspection = 0;
   let extra = '';
+  let latestHealth;
   function report(health, reset = false) {
     const cfg = config();
     const d = runtime().diagnostics || {};
@@ -271,10 +276,11 @@ window.installExperience = ({ node, t, row, el, config, runtime, controls, bind,
         (cfg.plugins['user-theme']?.preset || 'native') !== 'native')) {
       conflicts.set('album-color-theme','Album colors and the custom theme may override each other.');
     }
-    if (enabled('disable-autoplay') && cfg.resume_playback && !cfg.resume_paused && cfg.plugins['disable-autoplay']?.pauseOnStart !== false) {
-      conflicts.set('disable-autoplay','Pausing on first load may interrupt automatic playback.');
+    const autoplay = cfg.plugins['disable-autoplay'];
+    if (enabled('disable-autoplay') && autoplay?.applyOnce && autoplay.pauseOnStart === false) {
+      conflicts.set('disable-autoplay','Both initial and between-track pauses are off.');
     }
-    const revision = inspection;
+    latestHealth = {health,reset};
     const lines = [];
     list.textContent = '';
     recovery.textContent = t(runtime().safeMode ? 'Return to normal mode' : 'Run without extensions');
@@ -303,7 +309,6 @@ window.installExperience = ({ node, t, row, el, config, runtime, controls, bind,
           try {
             await save({plugins:{[id]:{enabled:false}}},'reload');
             el('enabled-' + id).checked = false;
-            if (inspection === revision) report(health);
             recovery.focus();
           } catch (_) { disable.disabled = false; }
         });
@@ -316,12 +321,17 @@ window.installExperience = ({ node, t, row, el, config, runtime, controls, bind,
     renderSummary?.();
   }
   let renderSummary;
+  function preferencesChanged() {
+    if (latestHealth) report(latestHealth.health,latestHealth.reset);
+  }
+  function cancelInspection() { ++inspection; }
   function sessionChanged() {
-    ++inspection;
+    cancelInspection();
     report({},true);
   }
   function attach(box, render) {
     renderSummary = render;
+    recovery.textContent = t(runtime().safeMode ? 'Return to normal mode' : 'Run without extensions');
     const buttons = node('div',undefined,'actions');
     buttons.appendChild(recovery);
     box.append(buttons,recoveryNote,list);
@@ -331,7 +341,9 @@ window.installExperience = ({ node, t, row, el, config, runtime, controls, bind,
     let health = {};
     if (!runtime().safeMode) {
       try { health = await invoke('inspect_extensions'); }
-      catch (_) { status(t('Could not refresh diagnostics.'), true); }
+      catch (_) {
+        if (revision === inspection) status(t('Could not refresh diagnostics.'), true);
+      }
     }
     if (revision === inspection) report(health || {});
   }
@@ -342,5 +354,6 @@ window.installExperience = ({ node, t, row, el, config, runtime, controls, bind,
     updates.box.open = true;
     jumpToSetting({element:updates.box, category:'General'});
   }
-  return {style, route, attach, inspect, summary:()=>extra, displayUpdate, sessionChanged};
+  return {style, route, attach, inspect, cancelInspection, summary:()=>extra, displayUpdate,
+    sessionChanged, setSafeMode, preferencesChanged};
 };

@@ -1009,11 +1009,13 @@
     const def = pluginRegistry.get(id);
     if (!def || typeof def.onPlayerApiReady !== 'function') return;
     apiNotified.add(id);
+    const context = pluginContexts.get(id);
     try {
-      const result = def.onPlayerApiReady(playerApi, pluginContexts.get(id));
+      const result = def.onPlayerApiReady(playerApi, context);
       // Plugins may use async hooks (e.g. awaiting a DOM element).
       if (result && typeof result.catch === 'function') {
         result.catch((err) => {
+          if (pluginContexts.get(id) !== context) return;
           report('plugin-failed', { id });
           console.error(`[mirlo:${id}] onPlayerApiReady failed`, err);
         });
@@ -1177,8 +1179,37 @@
     }
   }
 
+  // YouTube Music can replace the entire header during navigation, sometimes
+  // after the navigation event. Reuse the existing discovery pass for late
+  // headers. Move the original controls so their state and listeners survive.
+  let waitingForToolbar = false;
+  function restoreToolbar(navigated = false) {
+    if (idle) return;
+    const settings = pluginRegistry.get('settings-button');
+    const button = settings?.button;
+    const lyrics = pluginRegistry.get('synced-lyrics')?.button;
+    const navigation = pluginRegistry.get('navigation')?.buttonContainer;
+    const missingButton = button?.isConnected === false;
+    if (missingButton || lyrics?.isConnected === false || navigation?.isConnected === false) {
+      const toolbar = q('#right-content');
+      if (toolbar) {
+        if (navigation && !navigation.isConnected) toolbar.prepend(navigation);
+        if (lyrics && !lyrics.isConnected) toolbar.append(lyrics);
+        if (missingButton) toolbar.append(button);
+      }
+    }
+    // A temporary removal can also end with the same header being reinserted.
+    const detached = button?.isConnected === false;
+    if (navigated || detached !== waitingForToolbar || (missingButton && !detached)) {
+      settings?.refreshGuide?.();
+    }
+    waitingForToolbar = detached;
+  }
+  document.addEventListener('yt-navigate-finish', () => restoreToolbar(true));
+
   function scan() {
     if (idle) return;
+    restoreToolbar();
     prepareThumbnails();
     loopControl();
     checkMedia();

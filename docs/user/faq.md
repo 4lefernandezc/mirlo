@@ -24,16 +24,16 @@ Use the sliders button in the player's top bar, tray → **Settings…**, or
 `mirlo.exe --settings`. Most extension changes use **Reload player**. Global
 shortcut and Mirlo language changes require restarting the app.
 
-From 0.1.14, `mirlo.exe --settings` also opens or focuses Settings if Mirlo
-is already running.
-See [Settings](settings.md).
+On first launch the guide waits for a visible, focused player. To see the
+highlight again, open [General → Getting started](settings.md#getting-started)
+and choose **Locate the Settings button**. If the button is disabled or you
+are in safe mode, use the tray to open Settings.
 
 ## What if a theme or extension breaks the player?
 
 Select **Reload without extensions** in the tray or run `mirlo --safe-mode`.
-Your settings stay intact. Reset the affected extension in Settings and
-re-enable extensions from the tray. [Local diagnostics](settings.md#session-privacy-and-recovery)
-lists extension startup failures while they are present.
+Your settings stay intact. Open [Local diagnostics](settings.md#session-privacy-and-recovery)
+to review errors, disable the affected extension and return to normal mode.
 
 ## Which extensions are enabled by default?
 

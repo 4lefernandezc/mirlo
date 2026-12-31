@@ -8,7 +8,6 @@
 
 use crate::{sleep_timer::now_ms, AppState, SettingsPage, SETTINGS_WINDOW};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -21,7 +20,25 @@ use tauri_plugin_updater::UpdaterExt;
 const STARTUP_DELAY: Duration = Duration::from_secs(30);
 
 const RELEASES_URL: &str = "https://github.com/4lefernandezc/mirlo/releases/latest";
-static CHECKING: AtomicBool = AtomicBool::new(false);
+// Serialize Settings, tray and delayed startup without holding a lock across
+// network requests or dialogs. A manual check also covers this launch.
+enum CheckState {
+    Idle,
+    Running,
+    Finished,
+}
+
+impl CheckState {
+    fn begin(&mut self, interactive: bool) -> bool {
+        if matches!(self, Self::Running) || (!interactive && matches!(self, Self::Finished)) {
+            return false;
+        }
+        *self = Self::Running;
+        true
+    }
+}
+
+static CHECK: Mutex<CheckState> = Mutex::new(CheckState::Idle);
 
 const DAY: u64 = 86_400_000;
 static PROGRESS: Mutex<(&str, Option<u8>)> = Mutex::new(("idle", None));
@@ -176,7 +193,11 @@ pub fn check_now(app: &AppHandle) {
 }
 
 async fn check(app: AppHandle, interactive: bool) {
-    if CHECKING.swap(true, Ordering::AcqRel) {
+    if !CHECK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .begin(interactive)
+    {
         return;
     }
     progress(&app, "checking", None);
@@ -195,7 +216,7 @@ async fn check(app: AppHandle, interactive: bool) {
             prompt(&app, &message, false).await;
         }
     }
-    CHECKING.store(false, Ordering::Release);
+    *CHECK.lock().unwrap_or_else(|e| e.into_inner()) = CheckState::Finished;
 }
 
 // At startup only announce an available version. A manual check always
@@ -397,6 +418,20 @@ async fn prompt(app: &AppHandle, text: &str, confirm: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{can_replace_appimage, check_notice, install_if_confirmed};
+
+    #[test]
+    fn a_manual_check_supersedes_delayed_startup_but_allows_manual_retries() {
+        use super::CheckState;
+        for interactive in [true, false] {
+            let mut state = CheckState::Idle;
+            assert!(state.begin(interactive));
+            assert!(!state.begin(true));
+            assert!(!state.begin(false));
+            state = CheckState::Finished;
+            assert!(!state.begin(false));
+            assert!(state.begin(true));
+        }
+    }
 
     #[test]
     fn postponement_progress_and_untrusted_notes_are_bounded() {

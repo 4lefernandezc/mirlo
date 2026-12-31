@@ -52,7 +52,7 @@ window.__MIRLO_SETTINGS_ES__ = {
   'Extension error': 'Error de extensión',
   'Safe mode': 'Modo seguro',
   'Album colors and the custom theme may override each other.': 'Los colores del álbum y el tema personalizado pueden interferir entre sí.',
-  'Pausing on first load may interrupt automatic playback.': 'La pausa inicial puede interrumpir la reproducción automática.',
+  'Both initial and between-track pauses are off.': 'La pausa inicial y la pausa entre canciones están desactivadas.',
   'Return to normal mode': 'Volver al modo normal',
   'Errors this session': 'Errores en esta sesión',
   'Disable': 'Desactivar',

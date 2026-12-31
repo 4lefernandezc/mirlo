@@ -127,7 +127,11 @@ async function load(language = 'es', runtime = { windows: true, restartPending: 
     if (cmd === 'get_plugin_manifest') return copy(manifest);
     if (cmd === 'get_config') return copy(backend.config);
     if (cmd === 'reload_player') return;
-    if (cmd === 'set_session_mode') { runtime[args.mode] = args.enabled; return; }
+    if (cmd === 'set_session_mode') {
+      if (backend.sessionPending) await backend.sessionPending;
+      runtime[args.mode] = args.enabled;
+      return;
+    }
     if (cmd === 'reset_plugin') {
       delete backend.config.plugins[args.pluginId];
       return copy(backend.config);
@@ -592,6 +596,73 @@ test('local updates support deferral, manual checks, progress and failed verific
   assert.ok(get('update-progress').hidden && !get('check-update').disabled);
   await get('defer-update').fire('click');
   assert.equal(backend.calls.at(-1).args.action,'resume');
+});
+
+test('tray recovery updates both Settings controls and invalidates an older inspection',async()=>{
+  const runtime={windows:true,safeMode:false,diagnostics:{}};
+  const {document,window,backend}=await load('en',runtime);
+  const get=document.getElementById;
+  let finish;
+  backend.health=new Promise(resolve=>{ finish=resolve; });
+  const pending=get('diagnostics-refresh').fire('click');
+  await new Promise(setImmediate);
+  runtime.safeMode=true;
+  await window.onfocus();
+  assert.equal(get('diagnostic-mode').textContent,'Return to normal mode');
+  assert.equal(get('safeMode').checked,true);
+  finish({'settings-button':'missing'});
+  await pending;
+  assert.match(get('support-summary').value,/Safe mode/);
+  assert.doesNotMatch(get('support-summary').value,/Control missing/);
+  runtime.safeMode=false;
+  await window.onfocus();
+  assert.equal(get('diagnostic-mode').textContent,'Run without extensions');
+  assert.doesNotMatch(get('support-summary').value,/Safe mode/);
+});
+
+test('the two recovery controls share one pending change and recover from a failure',async()=>{
+  const {document,backend}=await load('en',{windows:true,diagnostics:{}});
+  const get=document.getElementById;
+  let fail;
+  backend.sessionPending=new Promise((_,reject)=>{ fail=reject; });
+  get('safeMode').checked=true;
+  const pending=get('safeMode').fire('change');
+  await new Promise(setImmediate);
+  assert.equal(get('diagnostic-mode').disabled,true);
+  await get('diagnostic-mode').fire('click');
+  fail(Error('reload failed'));
+  await pending;
+  assert.equal(backend.calls.filter(c=>c.cmd==='set_session_mode').length,1);
+  assert.equal(get('safeMode').checked,false);
+  assert.equal(get('diagnostic-mode').disabled,false);
+});
+
+test('closing diagnostics ignores late responses and plugin saves refresh hints locally',async()=>{
+  const {document,backend}=await load('en',{windows:true,diagnostics:{}});
+  const get=document.getElementById;
+  const panel=get('diagnostics');
+  let finish;
+  backend.health=new Promise(resolve=>{ finish=resolve; });
+  panel.open=true;
+  const pending=panel.fire('toggle');
+  await new Promise(setImmediate);
+  panel.open=false;
+  await panel.fire('toggle');
+  finish({'settings-button':'missing'});
+  await pending;
+  assert.doesNotMatch(get('support-summary').value,/Control missing/);
+  backend.health={'settings-button':'started'};
+  backend.config.resume_playback=true;
+  backend.config.plugins['disable-autoplay']={enabled:true,applyOnce:true,pauseOnStart:false};
+  get('enabled-navigation').checked=false;
+  await get('enabled-navigation').fire('change');
+  panel.open=true;
+  await panel.fire('toggle');
+  assert.match(get('support-summary').value,/between-track pauses are off/);
+  get('autopause-mode').value='both';
+  await get('autopause-mode').fire('change');
+  assert.doesNotMatch(get('support-summary').value,/between-track pauses|interrupt automatic/);
+  assert.equal(backend.calls.filter(c=>c.cmd==='inspect_extensions').length,2);
 });
 
 test('extension diagnostics use fixed labels and disable a single plugin in recovery',async()=>{

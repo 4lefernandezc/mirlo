@@ -17,7 +17,11 @@ and `Mirlo_*` assets. `tools/verify-updater.py` checks the tag version,
 Windows x64 NSIS and Linux x64 AppImage URLs, nonempty bundles and matching
 `.sig` text for both entries and their installer-specific variants when present.
 It uses `gh release view --json assets` to match API download IDs, uploaded
-file names and sizes against this draft.
+file names and sizes against this draft. The workflow uses `--complete` to
+require all eleven files before checksums, including the portable ZIP, Linux
+sources, four installers, their signature files and the manifest. It rejects
+duplicate or unexpected downloads and compares any SHA-256 digests supplied
+by the CLI with the downloaded bytes.
 The updater separately verifies each downloaded bundle using its public key.
 
 Keep the version and both localized summaries in `app/ui/release-notes.json`

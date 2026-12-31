@@ -1,4 +1,5 @@
 """Synthetic draft assets. No network access or signing credentials required."""
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -29,6 +30,48 @@ class UpdaterManifest(unittest.TestCase):
     def check(self):
         (self.folder / "latest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
         verify(self.folder, "example/repo", "v1.2.3")
+
+    def full_draft(self):
+        self.check()
+        for suffix in ("x64_en-US.msi", "amd64.deb", "portable_x64.zip", "linux-sources.tar.zst"):
+            path = self.folder / ("Mirlo_1.2.3_" + suffix)
+            path.write_bytes(b"package")
+            if suffix.endswith((".msi", ".deb")):
+                (self.folder / (path.name + ".sig")).write_bytes(b"sig")
+        return [{"name": path.name, "size": path.stat().st_size, "state": "uploaded",
+                 "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
+                for path in self.folder.iterdir()]
+
+    def verify_draft(self, entries):
+        (self.folder / "release-assets.json").write_text(json.dumps({"assets": entries}), encoding="utf-8")
+        verify(self.folder, "example/repo", "v1.2.3", complete=True)
+
+    def test_complete_draft_checks_every_upload_even_without_platform_aliases(self):
+        entries = self.full_draft()
+        self.assertEqual(len(entries), 11)
+        self.verify_draft(entries)
+        for item in entries:
+            with self.subTest(name=item["name"]), self.assertRaises(ValueError):
+                self.verify_draft([entry for entry in entries if entry != item])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.verify_draft(entries + entries[:1])
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            (self.folder / "Mirlo_old_setup.exe").write_bytes(b"stale")
+            self.verify_draft(entries)
+
+    def test_complete_draft_detects_same_size_replacement_and_blank_sidecar(self):
+        entries = self.full_draft()
+        package = self.folder / "Mirlo_1.2.3_portable_x64.zip"
+        package.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.verify_draft(entries)
+        package.write_bytes(b"package")
+        for item in entries:
+            item.pop("digest")
+        self.verify_draft(entries)
+        (self.folder / "Mirlo_1.2.3_amd64.deb.sig").write_bytes(b"   ")
+        with self.assertRaisesRegex(ValueError, "Blank"):
+            self.verify_draft(entries)
 
     def test_add_notes_only_changes_release_text(self):
         self.check()

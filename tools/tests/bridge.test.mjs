@@ -827,6 +827,33 @@ test('switching to discreet mode aborts SponsorBlock and prevents lookups on lat
   pending[1].resolve([]);
 });
 
+test('stopping Settings during toolbar discovery never inserts a late button',async () => {
+  let plugin, resolve;
+  vm.runInNewContext(source('plugins/settings-button.js'),{__MIRLO_PLUGINS__:{
+    register:(_,def)=>{ plugin=def; },
+    waitForElement:()=>new Promise(done=>{ resolve=done; }),
+  }});
+  plugin.buildButton=()=>assert.fail('stale toolbar discovery');
+  const pending=plugin.start({});
+  plugin.stop();
+  resolve({});
+  await pending;
+});
+
+test('a previous player hook cannot mark a restarted extension as failed',async () => {
+  const {host,messages}=load();
+  let fail;
+  host.register('navigation',{onPlayerApiReady(){
+    if (!fail) return new Promise((_,reject)=>{ fail=reject; });
+  }});
+  await host.enable('navigation');
+  host.disable('navigation');
+  await host.enable('navigation');
+  fail(Error('previous instance'));
+  await settle();
+  assert.equal(messages('plugin-failed').length,0);
+});
+
 test('host reports only the known plugin id on initialization failures',async () => {
   const {host,messages}=load();
   host.register('navigation',{onPlayerApiReady(){throw Error('synthetic');}});

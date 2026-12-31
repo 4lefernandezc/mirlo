@@ -249,6 +249,9 @@ A new config sets `guide_pending`. On the first focused, visible display
 of the Settings button, the player sends `guide-shown` through the existing
 report channel. A successful save consumes the flag. The optional setup
 form lives at `#welcome` in local Settings and saves one field patch.
+After toolbar replacement the bridge reattaches the original Settings,
+lyrics and navigation controls on navigation or the next discovery pass.
+Idle mode suspends both paths until the player wakes.
 Guide replay and diagnostics use fixed player queries with a three-second
 timeout. Only allowlisted statuses for known extension IDs reach Settings.
 No periodic inspection runs. Failure counts saturate and reset on exit.
@@ -381,8 +384,9 @@ operations fail. **That fallback loses renderer isolation**, logs a warning
 and displays a notice in the player and Settings. `.deb`/source builds do
 not run the AppImage probe.
 
-Startup checks respect a local deferral timestamp. Manual checks share the
-same single-flight updater. Only local Settings receives progress changes,
+Startup checks respect a local deferral timestamp. Only one check can run
+at a time. A manual check supersedes the delayed check for that launch
+and leaves manual retries available. Only local Settings receives progress changes,
 at whole percentage points or when the update phase changes.
 The updater checks the GitHub release manifest, verifies signatures against
 the embedded public key and installs only after confirmation. Linux uses GTK

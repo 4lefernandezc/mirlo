@@ -21,6 +21,16 @@ Implemented changes by version. `[Unreleased]` is not included in published down
 - Include English and Spanish release notes in the draft updater manifest.
   Existing settings archives preserve accessibility options they lack.
 
+### Fixed
+
+- Restore Settings, lyrics and navigation controls when YouTube Music
+  replaces the toolbar. Keep the first-run guide attached without repeating it.
+- Keep recovery controls in sync with the tray. Ignore outdated extension
+  failures and diagnostic results. Refresh warnings when preferences change.
+- Avoid a second update prompt when a manual check precedes the startup check.
+- Check every expected draft download and signature file before generating
+  checksums, including installers without a dedicated updater entry.
+
 ## [0.1.16] - 2026-12-29
 
 ### Added

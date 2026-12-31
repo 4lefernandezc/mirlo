@@ -13,18 +13,23 @@ Version 0.1.17 additions and safeguards:
 
 - Only a missing config starts a new guide. The Settings button waits for
   focus, visibility and layout, then reports `guide-shown` once. Keep all
-  setup fields and the optional tour in local Settings. Skip and Escape
-  discard changes. Apply a single validated field patch on explicit save.
+  setup fields and the optional tour in local Settings. Reattach active
+  toolbar controls through navigation and existing discovery only. Skip
+  and Escape discard changes. Apply a single validated patch on save.
 - Settings → Appearance → Accessibility controls local text scale, contrast
   and reduced motion. Older archives preserve these fields. Never import
   first-run state or the update deferral deadline from a settings snapshot.
 - `inspect_extensions`, `show_guide` and `update_action` are local only.
   Inspect on demand using fixed scripts. Return only known extension IDs
   and states. Failure counters live for one process and survive recovery.
-- Manual update checks bypass the 24-hour startup deferral. Show progress
-  only in local Settings. Keep confirmation and updater signature checks.
+  Invalidate late inspections on close or mode change. Keep both safe mode
+  controls synchronized with the tray.
+- Manual update checks bypass the 24-hour startup deferral and supersede
+  the delayed check for that launch. Show progress only in local Settings.
+  Keep confirmation and updater signature checks.
   Match `app/ui/release-notes.json` to the source version and include both
-  languages in draft updater metadata. Never rewrite signed artifacts.
+  languages in draft updater metadata. Require the full draft inventory
+  before and after updating the manifest. Never rewrite signed artifacts.
 
 Version 0.1.16 additions and safeguards:
 

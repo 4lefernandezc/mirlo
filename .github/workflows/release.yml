@@ -147,12 +147,12 @@ jobs:
           # Finalize only the draft's unsigned updater metadata. Compare the
           # re-downloaded manifest with the exact local bytes before publishing sums.
           test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
-          python3 -B tools/verify-updater.py assets "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" app/ui/release-notes.json
+          python3 -B tools/verify-updater.py assets "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" app/ui/release-notes.json --complete
           gh release upload "$GITHUB_REF_NAME" assets/latest.json --clobber
           gh release download "$GITHUB_REF_NAME" --pattern latest.json --dir confirmed
           cmp assets/latest.json confirmed/latest.json
           gh release view "$GITHUB_REF_NAME" --json assets > assets/release-assets.json
-          python3 -B tools/verify-updater.py assets "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+          python3 -B tools/verify-updater.py assets "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --complete
           cd assets
           sha256sum Mirlo_* > SHA256SUMS.txt
           cat SHA256SUMS.txt

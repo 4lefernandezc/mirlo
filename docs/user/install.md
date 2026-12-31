@@ -56,7 +56,7 @@ Installers are published on the GitHub Releases page
 In PowerShell, compare the file hash with the one in `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Mirlo_0.1.16_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mirlo_0.1.17_x64-setup.exe -Algorithm SHA256
 ```
 
 ## Install
@@ -101,7 +101,7 @@ the extracted folder moves or deletes the whole copy, including your session.
   Download the new ZIP from the releases page and replace `mirlo.exe`,
   keeping your `data\` folder.
 - Verify the ZIP the same way as the installers:
-   `Get-FileHash .\Mirlo_0.1.16_portable_x64.zip -Algorithm SHA256` and compare
+   `Get-FileHash .\Mirlo_0.1.17_portable_x64.zip -Algorithm SHA256` and compare
   with `SHA256SUMS.txt`.
 
 ## Linux (AppImage / .deb)
@@ -156,7 +156,8 @@ Mirlo checks for updates silently at startup (can be disabled in Settings →
 *Check for updates on startup*) and on demand from the tray menu or
 **Settings → General → Updates**. This panel includes notes for the
 installed version. Pause startup checks for 24 hours or resume them early.
-Manual checks still work during the pause.
+Manual checks still work during the pause. Checking manually in the first
+30 seconds also covers the automatic check for that launch.
 
 When an update is available, the prompt includes release notes when
 provided. Confirm to download the installer. Settings shows progress

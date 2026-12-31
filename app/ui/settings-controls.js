@@ -47,11 +47,11 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
       copy.appendChild(node('small', t(description)));
       label.append(input, copy);
       input.addEventListener('change', async () => {
+        if (key === 'safeMode') return experience.setSafeMode(input.checked);
         input.disabled = true;
         try {
           await invoke('set_session_mode', { mode: key, enabled: input.checked });
           runtime()[key] = input.checked;
-          if (key === 'safeMode') experience.sessionChanged();
           status(t('Session updated.'));
         } catch (_) {
           input.checked = !!runtime()[key];
@@ -64,6 +64,7 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
 
   function diagnostics(experience) {
     const box = node('details', undefined, 'plugin diagnostics');
+    box.id = 'diagnostics';
     box.appendChild(node('summary', t('Local diagnostics')));
     const output = node('textarea');
     output.id = 'support-summary';
@@ -84,9 +85,15 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
         ['Renderer isolation disabled', yesNo(d.sandboxFallback)],
       ].map(([name,value]) => t(name) + '    ' + value).concat(experience.summary() || []).join('\n');
     };
+    let request = 0;
     const refresh = async () => {
-      try { await refreshRuntime(); await experience.inspect(); }
-      catch (_) { status(t('Could not refresh diagnostics.'), true); }
+      const token = ++request;
+      try {
+        await refreshRuntime();
+        if (token === request) await experience.inspect();
+      } catch (_) {
+        if (token === request) status(t('Could not refresh diagnostics.'), true);
+      }
     };
     const actions = node('div', undefined, 'actions');
     actions.append(button('diagnostics-refresh', 'Refresh', refresh),
@@ -100,7 +107,11 @@ window.createMirloControls = ({ node, t, config, runtime, save, bind, invoke, st
           status(t('Press Ctrl+C to copy the selection.'));
         }
       }));
-    box.addEventListener('toggle', () => { if (box.open) refresh(); });
+    box.addEventListener('toggle', () => {
+      if (box.open) return refresh();
+      ++request;
+      experience.cancelInspection();
+    });
     box.append(node('p', t('The summary excludes tracks, account details, paths and shortcut combinations.'), 'desc'), output, actions);
     experience.attach(box, render);
     render();

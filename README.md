@@ -7,15 +7,15 @@ WebView2 on Windows and WebKitGTK on Linux. The application has no Node.js
 runtime. Windows uses the installed WebView2 runtime; the Linux AppImage
 includes WebKitGTK and its multimedia dependencies.
 
-**Version 0.1.17 (in development for Windows and Linux).** New profiles
-highlight the Settings button. Open **General → Getting started** to run
-setup or replay the guide. Settings also includes accessibility preferences,
-extension diagnostics and update controls.
+**Version 0.1.17 (Windows and Linux).** New profiles highlight the Settings
+button. Open **General → Getting started** to run setup or replay the guide.
+Settings also includes accessibility preferences, extension diagnostics
+and update controls.
 
-Press **Ctrl+K** to search commands,
-settings and your local music library. Save favorites, organize collections
-and optionally record listening history on this device. Back up preferences,
-switch between profiles and preview changes before restoring them.
+Press **Ctrl+K** to search commands, settings and your local music library.
+Save favorites, organize collections and optionally record listening history
+on this device. Back up preferences, switch between profiles and preview
+changes before restoring them.
 See the [changelog](CHANGELOG.md). Linux users on 0.1.13 need to update manually
 to get the GTK update prompt.
 
@@ -45,6 +45,10 @@ Full instructions, checksums, dependencies and removal:
 ## Features
 
 - Official player with a persistent sign-in profile.
+- [Optional setup and a quick tour](docs/user/settings.md#getting-started)
+  with [accessibility preferences](docs/user/settings.md#accessibility).
+- [Local diagnostics](docs/user/settings.md#session-privacy-and-recovery)
+  for individual extensions and [update controls](docs/user/install.md#updates).
 - [Command palette](docs/user/settings.md#command-palette-and-quick-search)
   with local search and an explicit option to search YouTube Music.
 - [My library](docs/user/settings.md#my-library) with favorites, Listen later,

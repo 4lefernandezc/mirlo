@@ -28,7 +28,10 @@
   }
   let lastSaveFailed = false;
   async function refreshRuntime() {
-    runtime = await invoke('get_settings_runtime');
+    const current = await invoke('get_settings_runtime');
+    const modeChanged = !!runtime.safeMode !== !!current.safeMode;
+    runtime = current;
+    if (modeChanged) experience?.sessionChanged();
     pendingReload = runtime.reloadPending ?? pendingReload;
     updateRecovery();
     if (runtime.update) experience?.displayUpdate(runtime.update);
@@ -140,6 +143,7 @@
         fullConfig = resetId ? await invoke('reset_plugin', { pluginId: resetId }) : await invoke('patch_settings', { patch });
         lastSaveFailed = false;
         experience?.style();
+        if (resetId || patch.plugins) experience?.preferencesChanged();
         if (apply === 'reload') pendingReload = true;
         // The native assignments survive a player reload and closing Settings.
         // A runtime query failure must never roll back an already saved field.

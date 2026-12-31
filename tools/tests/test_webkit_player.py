@@ -60,9 +60,37 @@ window.__TAURI_INTERNALS__ = {
   const guide = () => document.getElementById('mirlo-first-guide');
   const settingsButton = document.getElementById('mirlo-settings-button');
   check(settingsButton && !guide() && !guides, 'wait for focus');
+  const replaceToolbar = () => {
+    const old = document.getElementById('right-content');
+    old.replaceWith(old.cloneNode(false));
+    document.dispatchEvent(new Event('yt-navigate-finish'));
+    check(settingsButton.isConnected && document.querySelectorAll('#mirlo-settings-button').length === 1,
+      'restore Settings on navigation');
+  };
+  replaceToolbar();
+  check(!guide() && !guides, 'navigation waits for focus');
   focused = true;
   window.dispatchEvent(new Event('focus'));
   check(guide()?.textContent.includes('Bienvenido') && guides === 1, 'first guide');
+  replaceToolbar();
+  check(guide() && guides === 1, 'retain active guide across toolbar replacement');
+  const toolbar = document.getElementById('right-content');
+  toolbar.remove();
+  document.dispatchEvent(new Event('yt-navigate-finish'));
+  check(guide().hidden, 'hide the guide while the toolbar is absent');
+  const waitForToolbar = async () => {
+    for (let i = 0; i < 40 && guide()?.hidden; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    check(guide() && !guide().hidden && guides === 1 && settingsButton.isConnected, 'late toolbar recovery');
+  };
+  document.body.prepend(toolbar);
+  await waitForToolbar();
+  toolbar.remove();
+  document.dispatchEvent(new Event('yt-navigate-finish'));
+  document.body.prepend(toolbar.cloneNode(false));
+  await waitForToolbar();
+  check(host.get('navigation').buttonContainer.isConnected, 'navigation restored');
   check(guide().getBoundingClientRect().top > settingsButton.getBoundingClientRect().bottom, 'positioned below button');
   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   window.dispatchEvent(new Event('focus'));
@@ -83,6 +111,9 @@ window.__TAURI_INTERNALS__ = {
   document.getElementById('right-content').append(settingsButton);
   const lyrics = host.get('synced-lyrics');
   check(lyrics.button.isConnected, 'lyrics button');
+  host.disable('navigation');
+  replaceToolbar();
+  check(!host.get('navigation').buttonContainer && lyrics.button.isConnected, 'only live controls return');
   lyrics.button.click();
   const body = document.getElementById('mirlo-lyrics-body');
   check(body.textContent.includes('sesión discreta') && getComputedStyle(body).fontSize === '16px',
@@ -106,7 +137,12 @@ window.__TAURI_INTERNALS__ = {
   check(!host.get('album-actions'), 'disabled extension executed');
   window.__mirlo.setIdle(true);
   check(!lyrics.nativeObserver && !lyrics.searchCache.size, 'idle cleanup');
+  const idleBar = document.getElementById('right-content');
+  idleBar.replaceWith(idleBar.cloneNode(false));
+  document.dispatchEvent(new Event('yt-navigate-finish'));
+  check(!settingsButton.isConnected, 'no toolbar discovery while idle');
   window.__mirlo.setIdle(false);
+  check(settingsButton.isConnected && lyrics.button.isConnected && !guide(), 'restore controls on wake');
   check(lyrics.nativeObserver && !requests, 'private wake');
   const player = document.getElementById('movie_player');
   player.getPlayerResponse = () => ({videoDetails:{videoId:'dummy',title:'Title',author:'Artist',lengthSeconds:123}});

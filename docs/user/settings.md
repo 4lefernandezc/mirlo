@@ -242,8 +242,9 @@ the loop and prevents new marks until the timer ends or is cancelled.
 Open **Local diagnostics** or select **Refresh** to inspect extension status.
 The current page may still be waiting for the player. A missing control
 means a Settings, navigation, lyrics, caption or quality button is detached.
-Possible conflicts cover album colors with a custom theme and startup pause
-with automatic playback. Review these hints before changing preferences.
+Warnings flag overlapping album and custom theme colors or an enabled
+autoplay extension with both pauses turned off. Changing a preference
+refreshes these hints. Use **Refresh** to check the running player again.
 
 Errors are counted until Mirlo quits, including across player reloads.
 Choose **Run without extensions** to troubleshoot. **Disable** turns off

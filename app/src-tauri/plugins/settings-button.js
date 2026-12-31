@@ -145,7 +145,8 @@ __MIRLO_PLUGINS__.register('settings-button', {
     const anchor = this.button;
     let card, spot, sizeObserver;
     const place = () => {
-      if (!anchor.isConnected) return this.endGuide(false);
+      spot.hidden = card.hidden = !anchor.isConnected;
+      if (card.hidden) return;
       const rect = anchor.getBoundingClientRect();
       Object.assign(spot.style, {left: (rect.left - 6) + 'px', top: (rect.top - 6) + 'px',
         width: (rect.width + 12) + 'px', height: (rect.height + 12) + 'px'});
@@ -164,7 +165,7 @@ __MIRLO_PLUGINS__.register('settings-button', {
     };
     const show = () => {
       // WebView2 can keep a hidden tray player rendering for audio.
-      if (document.hidden || !document.hasFocus() || card || !anchor.isConnected) return;
+      if (!this.endGuide || document.hidden || !document.hasFocus() || card || !anchor.isConnected) return;
       if (!anchor.getBoundingClientRect().width) {
         if (!sizeObserver && typeof ResizeObserver === 'function') {
           sizeObserver = new ResizeObserver(show);
@@ -208,7 +209,7 @@ __MIRLO_PLUGINS__.register('settings-button', {
       place();
       window.addEventListener('resize', place);
       document.addEventListener('keydown', key, true);
-      document.addEventListener('yt-navigate-finish', place);
+      this.refreshGuide = place;
       open.focus({preventScroll:true});
       this.ctx.guideShown();
     };
@@ -218,7 +219,7 @@ __MIRLO_PLUGINS__.register('settings-button', {
       window.removeEventListener('focus', show);
       window.removeEventListener('resize', show);
       document.removeEventListener('visibilitychange', show);
-      document.removeEventListener('yt-navigate-finish', place);
+      this.refreshGuide = null;
       document.removeEventListener('keydown', key, true);
       anchor.removeAttribute('data-guide');
       spot?.remove();
@@ -226,6 +227,7 @@ __MIRLO_PLUGINS__.register('settings-button', {
       this.endGuide = null;
       if (restore) anchor.focus({preventScroll:true});
     };
+    this.refreshGuide = show;
     window.addEventListener('resize', show);
     window.addEventListener('focus', show);
     document.addEventListener('visibilitychange', show);
@@ -234,16 +236,17 @@ __MIRLO_PLUGINS__.register('settings-button', {
   },
 
   async start(ctx) {
-    const right = await __MIRLO_PLUGINS__.waitForElement('#right-content', 20000);
-    if (!right) throw new Error('Settings host unavailable');
-    if (this.button) return;
     this.ctx = ctx;
+    const right = await __MIRLO_PLUGINS__.waitForElement('#right-content', 20000);
+    if (this.ctx !== ctx || this.button) return;
+    if (!right) throw new Error('Settings host unavailable');
     this.button = this.buildButton();
     right.append(this.button);
     if (ctx.guidePending) this.guide();
   },
 
   stop() {
+    this.ctx = null;
     this.endGuide?.(false);
     this.button?.remove();
     this.button = null;

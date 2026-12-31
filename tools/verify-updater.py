@@ -1,11 +1,44 @@
 """Check a downloaded draft's updater manifest against its final assets and sidecar signatures."""
+import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
-import sys
 
 
-def verify(folder, repository, tag):
+def verify_inventory(folder, version, assets):
+    """Require every advertised download, including those without updater aliases."""
+    prefix = f"Mirlo_{version}_"
+    installers = {prefix + suffix for suffix in (
+        "x64-setup.exe", "x64_en-US.msi", "amd64.AppImage", "amd64.deb",
+    )}
+    expected = installers | {name + ".sig" for name in installers} | {
+        prefix + "portable_x64.zip", prefix + "linux-sources.tar.zst", "latest.json",
+    }
+    # The workflow hashes all Mirlo_* files. Do not include leftover versions.
+    downloaded = {path.name for path in folder.glob("Mirlo_*")}
+    if downloaded != expected - {"latest.json"} or expected != set(assets) - {"SHA256SUMS.txt"}:
+        raise ValueError("Incomplete or unexpected draft inventory")
+    for name in sorted(expected):
+        entry = assets[name]
+        path = folder / name
+        if (entry.get("state") != "uploaded" or not path.is_file() or
+                not path.stat().st_size or entry.get("size") != path.stat().st_size):
+            raise ValueError(f"Missing or incomplete upload for {name}")
+        if name.endswith(".sig") and not path.read_text(encoding="utf-8").strip():
+            raise ValueError(f"Blank signature for {name}")
+        # Some gh versions omit the digest. Check every one supplied, including
+        # large Linux sources, without buffering the entire file.
+        if entry.get("digest") is not None:
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if entry["digest"] != "sha256:" + digest.hexdigest():
+                raise ValueError(f"SHA-256 mismatch for {name}")
+
+
+def verify(folder, repository, tag, *, complete=False):
     manifest = json.loads((folder / "latest.json").read_text(encoding="utf-8"))
     version = tag.removeprefix("v")
     if manifest.get("version", "").removeprefix("v") != version:
@@ -18,6 +51,10 @@ def verify(folder, repository, tag):
     if metadata.is_file():
         entries = json.loads(metadata.read_text(encoding="utf-8-sig"))["assets"]
         assets = {entry["name"]: entry for entry in entries}
+        if len(entries) != len(assets):
+            raise ValueError("Duplicate draft asset")
+    if complete:
+        verify_inventory(folder, version, assets)
     targets = {
         "windows-x86_64": f"Mirlo_{version}_x64-setup.exe",
         "linux-x86_64": f"Mirlo_{version}_amd64.AppImage",
@@ -67,7 +104,14 @@ def add_notes(folder, tag, notes):
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
-    if len(sys.argv) == 5:
-        add_notes(Path(sys.argv[1]), sys.argv[3], json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("repository")
+    parser.add_argument("tag")
+    parser.add_argument("notes", type=Path, nargs="?")
+    parser.add_argument("--complete", action="store_true", help="require the full draft inventory")
+    args = parser.parse_args()
+    verify(args.folder, args.repository, args.tag, complete=args.complete)
+    if args.notes:
+        add_notes(args.folder, args.tag, json.loads(args.notes.read_text(encoding="utf-8")))
     print("Windows and Linux manifest entries match the draft assets.")
